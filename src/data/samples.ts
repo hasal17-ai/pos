@@ -42,20 +42,23 @@ const shelves: [en: string, si: string, ta: string, P[]][] = [
 
 const id = (kind: string, n: number) => `00000000-0000-4000-${kind}-${String(n).padStart(12, '0')}`
 
+export const isSample = (productId: string) => productId.startsWith('00000000-0000-4000-b000-')
+
 export async function seedSamples(db: PosDb) {
   await db.transaction('rw', [db.categories, db.products, db.variants, db.barcodes], async () => {
     if (await db.products.count()) return
     let p = 0, v = 0
+    const kept = { archived_at: null, updated_at: new Date().toISOString() }
     for (const [s, [name, name_si, name_ta, list]] of shelves.entries()) {
       const category_id = id('a000', s + 1)
-      await db.categories.add({ id: category_id, name, name_si, name_ta, sort: s })
+      await db.categories.add({ id: category_id, name, name_si, name_ta, sort: s, ...kept })
       for (const [key, unit, en, si, ta, variants, per = 1] of list) {
         const product_id = id('b000', ++p)
-        await db.products.add({ id: product_id, category_id, unit, name: en, name_si: si, name_ta: ta, photo_path: `sample:${key}`, on_grid: true, sort: p })
+        await db.products.add({ id: product_id, category_id, unit, name: en, name_si: si, name_ta: ta, photo_path: `sample:${key}`, on_grid: true, sort: p, ...kept })
         for (const [i, [label, rupees, barcode]] of variants.entries()) {
           const variant_id = id('9000', ++v)
-          await db.variants.add({ id: variant_id, product_id, label, price_cents: rupees * 100, price_qty_milli: per * 1000, sort: i })
-          if (barcode) await db.barcodes.add({ barcode, variant_id })
+          await db.variants.add({ id: variant_id, product_id, label, price_cents: rupees * 100, price_qty_milli: per * 1000, sort: i, ...kept })
+          if (barcode) await db.barcodes.add({ barcode, variant_id, ...kept })
         }
       }
     }

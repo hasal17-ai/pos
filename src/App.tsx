@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { seedSamples } from './data/samples'
 import { emptyCart, type Cart } from './lib/cart'
@@ -10,19 +10,31 @@ import { loadPrinter, savePrinter, type PrinterSettings } from './lib/printer'
 import { loadShop, saveShop, type Shop } from './lib/shop'
 import { PrinterSheet } from './sell/PrinterSheet'
 import { SellScreen } from './sell/SellScreen'
+import { Icon } from './ui/art'
 import { Segments } from './ui/Keypad'
 import { Sheet } from './ui/Sheet'
+
+const ProductsScreen = lazy(() => import('./products/ProductsScreen'))
 
 interface Ready { shop: Shop; cat: Catalogue; cart: Cart; printer: PrinterSettings }
 
 async function start(): Promise<Ready> {
   await seedSamples(db)
-  const [shop, cat, printer, saved] = await Promise.all([loadShop(db), loadCatalogue(db), loadPrinter(db), db.meta.get('cart')])
+  const [shop, printer, counter] = await Promise.all([loadShop(db), loadPrinter(db), loadCounter()])
   // Ask the browser not to clear our storage when the device runs low on space.
   void navigator.storage?.persist?.().catch(() => false)
-  const cart = (saved?.value as Cart | undefined) ?? emptyCart
-  return { shop, cat, printer, cart: { ...cart, lines: cart.lines.filter(l => cat.has(l.variantId)) } }
+  return { shop, printer, ...counter }
 }
+
+/** Products and the open bill, read from the device. */
+async function loadCounter(): Promise<{ cat: Catalogue; cart: Cart }> {
+  const [cat, saved] = await Promise.all([loadCatalogue(db), db.meta.get('cart')])
+  const cart = (saved?.value as Cart | undefined) ?? emptyCart
+  return { cat, cart: { ...cart, lines: cart.lines.filter(l => cat.has(l.variantId)) } }
+}
+
+type Screen = 'sell' | 'products'
+const screenNow = (): Screen => (location.hash === '#/products' ? 'products' : 'sell')
 
 function useOnline() {
   const [online, set] = useState(navigator.onLine)
@@ -54,9 +66,35 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
   const [broken, setBroken] = useState(false)
   const [display, setDisplay] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [screen, setScreen] = useState(screenNow)
+  const [newCode, setNewCode] = useState<string | undefined>()
   const online = useOnline()
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW()
   useEffect(() => { start().then(setReady, e => { console.error(e); setBroken(true) }) }, [])
+
+  // The device's own Back button moves between screens instead of closing the app.
+  const arrive = useCallback(async () => {
+    const counter = await loadCounter()
+    setReady(r => r && { ...r, ...counter })
+    setScreen(screenNow())
+  }, [])
+  useEffect(() => {
+    const f = () => { arrive().catch(e => { console.error(e); setBroken(true) }) }
+    addEventListener('popstate', f)
+    return () => removeEventListener('popstate', f)
+  }, [arrive])
+  const openProducts = (code?: string) => {
+    setNewCode(code)
+    setDisplay(false)
+    history.pushState({ inside: true }, '', '#/products')
+    void arrive()
+  }
+  const openSell = () => {
+    if ((history.state as { inside?: boolean } | null)?.inside) return history.back()
+    history.replaceState(null, '', location.pathname)
+    void arrive()
+  }
+  const reload = useCallback(async () => { const cat = await loadCatalogue(db); setReady(r => r && { ...r, cat }) }, [])
 
   if (broken) return <Stop title={t('dbTitle')} hint={t('dbHint')} />
   if (!ready) return <Loading />
@@ -67,14 +105,18 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
   }
   return (
     <>
-      <SellScreen shop={ready.shop} cat={ready.cat} printer={ready.printer} startCart={ready.cart} online={online} openPrinter={() => setPrinting(true)} openDisplay={() => setDisplay(true)} update={needRefresh ? () => void updateServiceWorker(true) : null} />
+      {screen === 'products' ? <Suspense fallback={<Loading />}><ProductsScreen shop={ready.shop} cat={ready.cat} newCode={newCode} reload={reload} onBack={openSell} /></Suspense> :
+      <SellScreen shop={ready.shop} cat={ready.cat} printer={ready.printer} startCart={ready.cart} online={online} openPrinter={() => setPrinting(true)} openMenu={() => setDisplay(true)} openProducts={openProducts} update={needRefresh ? () => void updateServiceWorker(true) : null} />}
       {display && (
-        <Sheet title={t('display')} onClose={() => setDisplay(false)}>
+        <Sheet title={t('menu')} onClose={() => setDisplay(false)}>
+          <div className="grid gap-2 mb-5">
+            <button className="btn min-h-key justify-start text-price" onClick={() => openProducts()}><Icon name="box" />{t('products')}</button>
+            <button className="btn min-h-key justify-start text-price" onClick={() => { setDisplay(false); setPrinting(true) }}><Icon name="print" />{t('printerTitle')}</button>
+          </div>
           <h3 className="text-price mb-2">{t('language')}</h3>
           <Segments value={lang} label={t('language')} onChange={setLang} options={[{ value: 'en', label: 'English', lang: 'en' }, { value: 'si', label: 'සිංහල', lang: 'si' }, { value: 'ta', label: 'தமிழ்', lang: 'ta' }]} />
           <h3 className="text-price mt-5 mb-2">{t('theme')}</h3>
           <Segments value={theme} label={t('theme')} onChange={setTheme} options={[{ value: 'auto', label: t('auto') }, { value: 'light', label: t('light') }, { value: 'dark', label: t('dark') }]} />
-          <button className="btn w-full mt-5" onClick={() => { setDisplay(false); setPrinting(true) }}>{t('printerTitle')}</button>
         </Sheet>
       )}
       {printing && <PrinterSheet shop={ready.shop} printer={ready.printer} cat={ready.cat} onClose={() => setPrinting(false)} onShop={d => change({ shop: { ...ready.shop, ...d } })} onPrinter={p => change({ printer: { ...ready.printer, ...p } })} />}

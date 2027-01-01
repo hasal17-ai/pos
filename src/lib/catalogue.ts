@@ -1,4 +1,4 @@
-import type { CategoryRow, PosDb, ProductRow, VariantRow } from './db'
+import type { BarcodeRow, CategoryRow, PosDb, ProductRow, VariantRow } from './db'
 import type { Unit } from './money'
 import type { Lang } from './i18n'
 
@@ -12,21 +12,34 @@ export class Catalogue {
   private byProduct = new Map<string, Product>()
   private byBarcode = new Map<string, string>()
   private index: { product: Product; text: string }[] = []
+  private codes = new Map<string, string[]>()
   shelves: Shelf[] = []
+  categories: CategoryRow[]
+  /** On sale, and put away. Hidden products stay known so that old and held bills still read correctly. */
+  active: Product[]
+  hidden: Product[]
 
-  constructor(cats: CategoryRow[], products: ProductRow[], variants: VariantRow[], barcodes: { barcode: string; variant_id: string }[]) {
+  constructor(cats: CategoryRow[], products: ProductRow[], variants: VariantRow[], barcodes: BarcodeRow[]) {
     const bySort = (a: { sort: number }, b: { sort: number }) => a.sort - b.sort
     for (const row of [...products].sort(bySort)) this.byProduct.set(row.id, { row, variants: [] })
     for (const v of [...variants].sort(bySort)) {
       const p = this.byProduct.get(v.product_id)
       if (!p) continue
       const out: Variant = { id: v.id, productId: v.product_id, label: v.label, priceCents: v.price_cents, priceQtyMilli: v.price_qty_milli, unit: p.row.unit }
-      p.variants.push(out)
+      if (!v.archived_at) p.variants.push(out)
       this.byVariant.set(v.id, out)
     }
-    for (const b of barcodes) this.byBarcode.set(b.barcode, b.variant_id)
-    const all = [...this.byProduct.values()].filter(p => p.variants.length)
-    this.shelves = [...cats].sort(bySort).map(row => ({ row, products: all.filter(p => p.row.category_id === row.id && p.row.on_grid) })).filter(s => s.products.length)
+    const all = [...this.byProduct.values()].filter(p => p.variants.length && !p.row.archived_at)
+    this.active = all
+    this.hidden = [...this.byProduct.values()].filter(p => p.row.archived_at)
+    const onSale = new Set(all.flatMap(p => p.variants.map(v => v.id)))
+    for (const b of barcodes) {
+      if (b.archived_at) continue
+      this.codes.set(b.variant_id, [...(this.codes.get(b.variant_id) ?? []), b.barcode])
+      if (onSale.has(b.variant_id)) this.byBarcode.set(b.barcode, b.variant_id)
+    }
+    this.categories = cats.filter(c => !c.archived_at).sort(bySort)
+    this.shelves = this.categories.map(row => ({ row, products: all.filter(p => p.row.category_id === row.id && p.row.on_grid) })).filter(s => s.products.length)
     this.index = all.map(product => ({ product, text: [product.row.name, product.row.name_si, product.row.name_ta, ...product.variants.map(v => v.label)].join(' ').toLowerCase() }))
   }
 
@@ -39,6 +52,8 @@ export class Catalogue {
   product(id: string): Product { return this.byProduct.get(id)! }
   name(p: Product, lang: Lang) { return (lang === 'si' && p.row.name_si) || (lang === 'ta' && p.row.name_ta) || p.row.name }
   fullName(v: Variant, lang: Lang) { return [this.name(this.product(v.productId), lang), v.label].filter(Boolean).join(' ') }
+
+  barcodesOf(variantId: string): string[] { return this.codes.get(variantId) ?? [] }
 
   barcode(code: string): Variant | undefined {
     // Some scanners drop or add the leading zero between UPC-A and EAN-13.

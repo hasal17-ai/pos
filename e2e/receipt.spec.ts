@@ -74,7 +74,7 @@ async function sell(page: Page) {
   await expect(side(page)).toContainText('saved')
 }
 async function settings(page: Page) {
-  await page.getByRole('button', { name: 'Device settings' }).click()
+  await page.getByRole('button', { name: 'Menu' }).click()
   await tap(page, 'Receipt and printer')
 }
 

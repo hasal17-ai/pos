@@ -13,8 +13,8 @@ export interface Shop extends ReceiptDetails {
 
 /**
  * The practice shop: made on first run so the counter works before any account exists.
- * Its products and bills are samples and are never uploaded. Setting up the real shop
- * replaces it with real ids, staff and an opened drawer.
+ * Its bills and sample products are never uploaded. Setting up the real shop brings real ids,
+ * staff and an opened drawer, and must carry over the products the owner has added.
  */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const practice: Shop = {

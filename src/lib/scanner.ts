@@ -3,6 +3,9 @@ import { useEffect, useRef } from 'react'
 const GAP_MS = 60 // scanners send a key every 5-30 ms; people do not manage six in a row this fast
 const MIN = 6
 
+/** When a sheet over a screen also listens, only the newest one hears the scan. */
+const listening: symbol[] = []
+
 /**
  * USB scanners type like a keyboard and finish with Enter. This spots that burst anywhere on the
  * screen and swallows the Enter, so a scan can never press Pay or confirm a payment by accident.
@@ -12,7 +15,10 @@ export function useScanner(onScan: (code: string) => void) {
   cb.current = onScan
   useEffect(() => {
     let buf = '', last = 0
+    const me = Symbol('scanner')
+    listening.push(me)
     const onKey = (e: KeyboardEvent) => {
+      if (listening[listening.length - 1] !== me) { buf = ''; return }
       if (e.ctrlKey || e.metaKey || e.altKey) return
       const quick = e.timeStamp - last <= GAP_MS
       if (e.key === 'Enter' || e.key === 'Tab') {
@@ -28,7 +34,7 @@ export function useScanner(onScan: (code: string) => void) {
       }
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    return () => { listening.splice(listening.indexOf(me), 1); window.removeEventListener('keydown', onKey, true) }
   }, [])
 }
 

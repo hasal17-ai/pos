@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import type { Catalogue } from '../lib/catalogue'
 import { useLang, type Lang } from '../lib/i18n'
 import { can, choosePrinter, printRows, PrintError, type PrinterSettings, type Via } from '../lib/printer'
 import { receiptLang, receiptRows, sampleSale } from '../lib/receipt'
 import type { ReceiptDetails, Shop } from '../lib/shop'
+import { Check, Group, TextField as Text } from '../ui/Fields'
 import { Segments } from '../ui/Keypad'
 import { Sheet } from '../ui/Sheet'
 import { ReceiptPreview } from './ReceiptSheet'
@@ -73,20 +74,3 @@ export function PrinterSheet({ shop, printer, cat, onShop, onPrinter, onClose }:
     </Sheet>
   )
 }
-
-const Group = ({ title, children }: { title: string; children: ReactNode }) => <section className="mt-5"><h3 className="text-price mb-2">{title}</h3>{children}</section>
-
-const Text = ({ id, label, value, max, lines, hint, onChange }: { id: string; label: string; value: string; max: number; lines?: boolean; hint?: string; onChange: (v: string) => void }) => (
-  <div className="mb-3">
-    <label htmlFor={id} className="block font-semibold mb-1">{label}</label>
-    {lines ? <textarea id={id} className="field py-2 block" rows={2} maxLength={max} value={value} placeholder={hint} onChange={e => onChange(e.target.value)} />
-      : <input id={id} className="field" maxLength={max} value={value} autoComplete="off" onChange={e => onChange(e.target.value)} />}
-  </div>
-)
-
-const Check = ({ label, hint, on, set }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void }) => (
-  <label className="flex items-center gap-3 min-h-tap py-2 cursor-pointer">
-    <input type="checkbox" className="flex-none w-6 h-6" style={{ accentColor: 'var(--accent)' }} checked={on} onChange={e => set(e.target.checked)} />
-    <span><span className="block font-semibold">{label}</span>{hint && <span className="block text-small text-ink-soft">{hint}</span>}</span>
-  </label>
-)

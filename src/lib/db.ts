@@ -6,10 +6,16 @@ import type { Method } from './payment'
 /* Rows use the server's column names, so syncing is a straight copy. */
 
 interface Names { name: string; name_si: string | null; name_ta: string | null }
-export interface CategoryRow extends Names { id: string; sort: number }
-export interface ProductRow extends Names { id: string; category_id: string; unit: Unit; photo_path: string | null; on_grid: boolean; sort: number }
-export interface VariantRow { id: string; product_id: string; label: string; price_cents: number; price_qty_milli: number; sort: number }
-export interface BarcodeRow { barcode: string; variant_id: string }
+/** Nothing in the catalogue is deleted, only hidden: old bills still point at it. */
+interface Kept { archived_at: string | null; updated_at: string }
+export interface CategoryRow extends Names, Kept { id: string; sort: number }
+export interface ProductRow extends Names, Kept { id: string; category_id: string; unit: Unit; photo_path: string | null; on_grid: boolean; sort: number }
+export interface VariantRow extends Kept { id: string; product_id: string; label: string; price_cents: number; price_qty_milli: number; sort: number }
+export interface BarcodeRow extends Kept { barcode: string; variant_id: string }
+/** What the shop paid, on the same quantity as the price. Owner only, so it is never part of the catalogue the counter loads. */
+export interface CostRow { variant_id: string; cost_cents: number; updated_at: string }
+export interface PhotoRow { id: string; blob: Blob }
+export interface AuditRow { seq: number; action: 'price_change' | 'cost_change'; entity: 'product_variants' | 'variant_costs'; entity_id: string; before: unknown; after: unknown; actor_id: string; at: string }
 
 export interface SaleRow {
   id: string; shop_id: string; device_id: string; session_id: string; bill_seq: number; bill_no: string
@@ -32,6 +38,9 @@ export class PosDb extends Dexie {
   products!: EntityTable<ProductRow, 'id'>
   variants!: EntityTable<VariantRow, 'id'>
   barcodes!: EntityTable<BarcodeRow, 'barcode'>
+  costs!: EntityTable<CostRow, 'variant_id'>
+  photos!: EntityTable<PhotoRow, 'id'>
+  audit!: EntityTable<AuditRow, 'seq'>
   sales!: EntityTable<SaleRow, 'id'>
   sale_items!: EntityTable<SaleItemRow, 'id'>
   sale_payments!: EntityTable<SalePaymentRow, 'id'>
@@ -45,6 +54,10 @@ export class PosDb extends Dexie {
       categories: 'id', products: 'id', variants: 'id, product_id', barcodes: 'barcode, variant_id',
       sales: 'id, &[device_id+bill_seq], sold_at', sale_items: 'id, sale_id', sale_payments: 'id, sale_id',
       outbox: '++seq', held: 'id, held_at', meta: 'key',
+    })
+    this.version(2).stores({ sale_items: 'id, sale_id, variant_id', costs: 'variant_id', photos: 'id', audit: '++seq, entity_id' }).upgrade(async tx => {
+      const updated_at = new Date().toISOString()
+      for (const t of ['categories', 'products', 'variants', 'barcodes']) await tx.table(t).toCollection().modify({ archived_at: null, updated_at })
     })
   }
 }

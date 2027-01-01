@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Unit } from '../lib/money'
+import { useLocalPhoto } from '../lib/photo'
 
 /* Drawings for the sample products, and a plain one for products without a photo. */
 const S = ({ w, children }: { w: number; children: ReactNode }) => <svg viewBox={`0 0 ${w} 82`} aria-hidden="true">{children}</svg>
@@ -77,9 +78,14 @@ const samples: Record<string, ReactNode> = {
 }
 const plain: Record<'loose' | 'piece', ReactNode> = { loose: sack('#cbbd9e', '#efe6d2'), piece: box('#8c7f68', '#efe6d2') }
 
+function Photo({ id }: { id: string }) {
+  const url = useLocalPhoto(id)
+  return url ? <img src={url} alt="" decoding="async" className="rounded-[4px]" /> : <svg viewBox="0 0 70 70" aria-hidden="true" />
+}
+
 export function ProductArt({ photo, unit }: { photo: string | null; unit: Unit }) {
   if (photo?.startsWith('sample:')) return <>{samples[photo.slice(7)] ?? plain.piece}</>
-  if (photo) return <img src={photo} alt="" loading="lazy" decoding="async" />
+  if (photo?.startsWith('local:')) return <Photo id={photo.slice(6)} />
   return <>{unit === 'pcs' ? plain.piece : plain.loose}</>
 }
 
@@ -88,6 +94,8 @@ const paths = {
   close: 'M5 5l12 12M17 5L5 17', minus: 'M4 11h14', camera: 'M2 7V3h4M16 3h4v4M20 15v4h-4M6 19H2v-4M6 7v8M9 7v8M12.5 7v8M16 7v8',
   back: 'M8 4h12v14H8l-6-7zM11 8.5l5 5M16 8.5l-5 5', trash: 'M3 6h16M8 6V3h6v3M5 6l1 14h10l1-14', hold: 'M7 4v14M15 4v14',
   print: 'M6 8V3h10v5M6 16H3V8h16v8h-3M6 13h10v6H6z', chat: 'M3 4h16v11H10l-4 4v-4H3z', receipt: 'M5 2v18l2-1.5L9 20l2-1.5 2 1.5 2-1.5 2 1.5V2zM8 7h6M8 11h6',
+  photo: 'M2 7h4.5l2-3h5l2 3H20v11H2zM14.5 12a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0z',
+  menu: 'M3 5.5h16M3 11h16M3 16.5h16', left: 'M13 4l-7 7 7 7', plus: 'M11 4v14M4 11h14', box: 'M3 7l8-4 8 4v9l-8 4-8-4zM3 7l8 4 8-4M11 11v9', sheet: 'M4 3h14v16H4zM4 8h14M4 13.5h14M10 8v11', pen: 'M4 18l1-4L15 4l3 3L8 17z', shelves: 'M3 9h16M3 18h16M6 9V4h4v5M12 9V5h4v4M6 18v-5h5v5',
   tag: 'M3 3h8l8 8-8 8-8-8zM7.5 7.5h.01', globe: 'M11 2a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM2 11h18M11 2q-5 9 0 18M11 2q5 9 0 18', up: 'M4 14l7-7 7 7', check: 'M4 12l5 5L18 6',
 }
 export function Icon({ name, size = 22 }: { name: keyof typeof paths; size?: number }) {

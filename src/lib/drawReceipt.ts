@@ -60,7 +60,7 @@ export async function drawReceipt(rows: Row[], dots: number, scale = 1): Promise
     } else {
       const right = measure(r.right), lines = wrap(r.left, Math.max(dots - right - 14, dots * 0.3), measure)
       // A long label takes lines of its own rather than run into the amount.
-      const fits = measure(lines.at(-1)!) + 14 + right <= dots
+      const fits = measure(lines[lines.length - 1]!) + 14 + right <= dots
       lines.forEach((line, i) => put(line, 0, y + base + i * step, f, 'left'))
       y += step * (lines.length - 1 + (fits ? 0 : 1))
       put(r.right, dots, y + base, f, 'right')

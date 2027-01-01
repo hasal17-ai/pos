@@ -30,8 +30,8 @@ type Open =
   | { kind: 'lineDiscount'; id: string } | { kind: 'billDiscount' } | { kind: 'pay' } | { kind: 'held' } | { kind: 'camera' } | { kind: 'bill' } | { kind: 'bills' } | { kind: 'receipt'; saleId: string; typeNumber?: boolean }
 interface Toast { id: number; text: string; bad?: boolean; action?: { label: string; run: () => void } }
 
-export function SellScreen({ shop, cat, startCart, online, printer, openPrinter, openDisplay, update }: {
-  shop: Shop; cat: Catalogue; startCart: Cart; online: boolean; printer: PrinterSettings; openPrinter: () => void; openDisplay: () => void; update: (() => void) | null
+export function SellScreen({ shop, cat, startCart, online, printer, openPrinter, openMenu, openProducts, update }: {
+  shop: Shop; cat: Catalogue; startCart: Cart; online: boolean; printer: PrinterSettings; openPrinter: () => void; openMenu: () => void; openProducts: (barcode?: string) => void; update: (() => void) | null
 }) {
   const { t, lang } = useLang()
   const [cart, setCart] = useState(startCart)
@@ -81,7 +81,7 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
   const scan = (code: string) => {
     const v = cat.barcode(code)
     beep(!!v)
-    if (!v) { say(t('scanUnknown', { code }), { bad: true }); setCamNote(t('scanUnknown', { code })); return }
+    if (!v) { say(t('scanUnknown', { code }), { bad: true, action: { label: t('addProduct'), run: () => openProducts(code) } }); setCamNote(t('scanUnknown', { code })); return }
     setCamNote(t('added', { name: cat.fullName(v, lang) }))
     pickVariantFromScan(v)
   }
@@ -236,7 +236,7 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
             {query ? <button className="min-h-tap min-w-tap grid place-items-center" aria-label={t('clearSearch')} onClick={() => { setQuery(''); searchRef.current?.focus() }}><Icon name="close" /></button> : <kbd className="kbd mr-3">F2</kbd>}
           </div>
           <button className="btn px-3" aria-label={t('camera')} title={t('camera')} onClick={() => { setCamNote(null); setOpen({ kind: 'camera' }) }}><Icon name="camera" /></button>
-          <button className="btn px-3" aria-label={t('display')} title={t('display')} onClick={openDisplay}><Icon name="globe" /></button>
+          <button className="btn px-3" aria-label={t('menu')} title={t('menu')} onClick={openMenu}><Icon name="menu" /></button>
         </div>
 
         <div className="flex items-center gap-2 px-3 sm:px-4 pt-2">
@@ -261,6 +261,8 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
             ) : (
               <div className="py-10 max-w-md"><h2 className="text-title break-words">{t('noResults', { q: query })}</h2><p className="text-ink-soft mt-1">{t('noResultsHint')}</p></div>
             )
+          ) : !cat.shelves.length ? (
+            <div className="py-10 max-w-md"><h2 className="text-title">{t('noShelves')}</h2><p className="text-ink-soft mt-1 mb-4">{t('noProductsHint')}</p><button className="btn btn-main" onClick={() => openProducts()}>{t('products')}</button></div>
           ) : cat.shelves.map(s => (
             <section key={s.row.id} id={`shelf-${s.row.id}`} className="pt-3">
               <h2 className="text-price">{(lang === 'si' && s.row.name_si) || (lang === 'ta' && s.row.name_ta) || s.row.name}</h2>

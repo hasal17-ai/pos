@@ -2,7 +2,7 @@
 
 A point of sale web app for small shops in Sri Lanka. It installs from the browser, works offline, and speaks English, Sinhala and Tamil.
 
-**Status:** selling and receipts work, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing and the other screens come next, one at a time. Printing has been tested against simulated printers, not yet a real one.
+**Status:** selling, receipts and products work, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing and the other screens come next, one at a time. Printing has been tested against simulated printers, not yet a real one.
 
 ## Run it
 
@@ -38,11 +38,22 @@ A receipt is drawn once as a picture, so Sinhala and Tamil print correctly on pr
 
 Opening a cash drawer needs USB or Bluetooth, and the drawer plugged into the printer. WhatsApp opens with the bill written, and a person presses send.
 
+## Products
+
+Open the menu, then Products. Scan a barcode there to open that product, or to start a new one with it.
+
+- Each product has one or more sizes, each with its own price, cost and barcodes.
+- **Spreadsheet** imports and exports CSV. The headings are `name, name_si, name_ta, category, unit, size, price, cost, barcode`; only `price`, and `name` or `barcode`, are required. An empty cell keeps what is already there. Units are `pcs`, `kg`, `100g`, `l` or `100ml`. You see every change before it is saved.
+- Products are taken off sale, never deleted, so old bills stay correct. Price and cost changes are kept in the `audit` table.
+- Until accounts exist, anyone using the device can open this screen and see costs.
+
 ## Where things are
 
 - `src/lib/money.ts`, `cart.ts`, `payment.ts`: all bill maths, in whole cents and thousandths
 - `src/lib/sales.ts`: saves a finished bill in one all-or-nothing step
 - `src/lib/receipt.ts`: what a receipt says. `drawReceipt.ts` draws it, `escpos.ts` and `printer.ts` send it
+- `src/lib/products.ts`, `csv.ts`, `photo.ts`: saving products, spreadsheets and photos
+- `src/products/`: the Products screens
 - `src/sell/`: the Sell screen, receipt and printer screens
 - `src/lib/i18n.ts`: every word on screen, in three languages
 - `src/styles/tokens.css`: colours, type, spacing and motion
