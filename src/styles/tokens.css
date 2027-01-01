@@ -1,9 +1,9 @@
-/* Corner shop POS: design tokens. Moves to src/styles/ once approved. */
+/* Corner shop POS: design tokens. Contrast is checked by tests/contrast.mjs. */
 :root {
   /* Type. Gemunu Libre was drawn in Sri Lanka and covers Latin + Sinhala.
      It has no tabular figures, so totals sit in fixed 0.57em digit cells (.num-display). */
-  --font-display: "Gemunu Libre", "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif;
-  --font-ui: "Hanken Grotesk", "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif;
+  --font-display: "Gemunu Libre Variable", "Gemunu Libre", "Noto Sans Sinhala Variable", "Noto Sans Sinhala", "Noto Sans Tamil Variable", "Noto Sans Tamil", sans-serif;
+  --font-ui: "Hanken Grotesk Variable", "Hanken Grotesk", "Noto Sans Sinhala Variable", "Noto Sans Sinhala", "Noto Sans Tamil Variable", "Noto Sans Tamil", sans-serif;
   --text-total: 3.5rem;    /* the bill total, never below 2.5rem on a phone */
   --text-title: 2rem;
   --text-price: 1.25rem;

@@ -1,6 +1,6 @@
-// Checks every text and control pair in tokens.css against WCAG AA. Run: node docs/blueprint/check-contrast.mjs
+// Checks every text and control pair in tokens.css against WCAG AA. Run: node tests/contrast.mjs
 import { readFileSync } from 'node:fs'
-const css = readFileSync(new URL('./tokens.css', import.meta.url), 'utf8')
+const css = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8')
 const block = sel => Object.fromEntries([...css.split(sel)[1].split('}')[0].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map(m => [m[1], m[2]]))
 const light = block(':root, [data-theme="light"] {'), dark = block('\n[data-theme="dark"] {')
 const themes = { light, dark, 'light+chilli': { ...light, ...block('\n[data-accent="chilli"] {') } }
