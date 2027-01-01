@@ -52,7 +52,8 @@
   .item svg, .item img { height: 70px; max-width: 92%; object-fit: contain; }
   .item-tag { position: absolute; top: calc(var(--board) + 1px); background: var(--receipt); color: var(--receipt-ink); border: 1px solid var(--edge); border-radius: 3px; padding: 0 8px; font-weight: 700; font-size: 1rem; line-height: 26px; white-space: nowrap; }
   .item-tag small { font-weight: 400; font-size: 13px; }
-  .item-count { position: absolute; top: calc(var(--board) - 42px); right: 2px; min-width: 26px; line-height: 26px; padding: 0 6px; border-radius: 13px; background: var(--ink); color: var(--wall); font-weight: 700; font-size: 15px; text-align: center; }
+  .item-left { position: absolute; top: calc(var(--board) - 25px); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 0 7px; line-height: 24px; border-radius: 3px 3px 0 0; background: var(--warn); color: var(--on-warn); font-size: 14px; font-weight: 700; }
+  .item-count { z-index: 1; position: absolute; top: calc(var(--board) - 42px); right: 2px; min-width: 26px; line-height: 26px; padding: 0 6px; border-radius: 13px; background: var(--ink); color: var(--wall); font-weight: 700; font-size: 15px; text-align: center; }
   .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .tabs > * { flex: none; }
   .tabs::-webkit-scrollbar { display: none; }
@@ -111,6 +112,7 @@
   @media (min-width: 1000px) { .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .ledger > button { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; text-align: left; min-height: 68px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
   .ledger > button:hover { background: var(--counter); }
+  .mark { display: inline-block; padding: 0 8px; border-radius: 3px; background: var(--warn); color: var(--on-warn); font-weight: 700; }
   .thumb { display: grid; place-items: center; }
   .thumb svg, .thumb img { max-width: 100%; height: 48px; object-fit: contain; }
   .entry { @apply flex items-baseline justify-between gap-3 rounded-control bg-wall px-4 py-2 tabular-nums; border: 1.5px solid var(--edge); }

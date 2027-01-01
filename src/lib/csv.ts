@@ -1,14 +1,16 @@
 import type { Catalogue, Product } from './catalogue'
 import { newId, type CategoryRow } from './db'
-import type { Unit } from './money'
+import { lineGross, type Unit } from './money'
+import { parseQty, type Count, type Levels } from './stock'
 import { goodBarcode, inputOf, MAX_PRICE, newCategory, parseMoney, usualPriceQty, type ProductInput, type VariantInput } from './products'
 
-const columns = ['name', 'name_si', 'name_ta', 'category', 'unit', 'size', 'price', 'cost', 'barcode'] as const
+const columns = ['name', 'name_si', 'name_ta', 'category', 'unit', 'size', 'price', 'cost', 'barcode', 'stock', 'low_stock'] as const
 type Column = (typeof columns)[number]
 const also: Record<Column, string[]> = {
   name: ['product', 'productname', 'item', 'itemname', 'description', 'නම', 'பெயர்'], name_si: ['namesinhala', 'sinhala', 'sinhalaname', 'සිංහල'], name_ta: ['nametamil', 'tamil', 'tamilname', 'தமிழ்'],
   category: ['shelf', 'group', 'department'], unit: ['soldby', 'uom', 'units'], size: ['variant', 'label', 'pack', 'packsize'],
   price: ['sellingprice', 'saleprice', 'unitprice', 'retailprice', 'මිල', 'விலை'], cost: ['costprice', 'buyingprice', 'purchaseprice'], barcode: ['barcodes', 'ean', 'upc', 'ean13'],
+  stock: ['quantity', 'qty', 'onhand', 'instock', 'openingstock'], low_stock: ['warnat', 'reorderlevel', 'minstock', 'minimumstock'],
 }
 
 /** Excel saves UTF-8, UTF-16 or an old Windows encoding depending on the menu item chosen. */
@@ -52,37 +54,51 @@ const quote = (s: string) => { const safe = /^[=+\-@\t]/.test(s) ? `'${s}` : s; 
 const quoteCode = (s: string) => (/^\d+$/.test(s) ? `"=""${s}"""` : quote(s))
 const plain = (cents: number | null) => (cents === null ? '' : `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`)
 
+/** What is on the shelf and what it cost, to look at rather than to import. */
+export function exportStockCsv(cat: Catalogue, costs: Map<string, number>, levels: Levels): string {
+  const lines = cat.active.flatMap(p => p.variants.filter(v => v.tracked).map(v => {
+    const n = levels.get(v.id), cost = costs.get(v.id)
+    return [p.row.name, v.label, v.unit, n === undefined ? '' : `${n < 0 ? '-' : ''}${plainQty(Math.abs(n))}`, v.lowMilli === null ? '' : plainQty(v.lowMilli), n === undefined || cost === undefined ? '' : plain(lineGross(cost, Math.max(0, n), v.priceQtyMilli))].map((s, i) => (i === 3 ? s : quote(s))).join(',')
+  }))
+  return `\ufeff${['name,size,unit,in_stock,warn_at,value_at_cost', ...lines].join('\r\n')}\r\n`
+}
+
 export function exportCsv(cat: Catalogue, costs: Map<string, number>): string {
   const shelf = new Map(cat.categories.map(c => [c.id, c.name]))
   const lines = cat.active.flatMap(p => inputOf(p, cat, costs).variants.map(v => [
     ...[p.row.name, p.row.name_si ?? '', p.row.name_ta ?? '', shelf.get(p.row.category_id) ?? '', unitText(p.row.unit, v.price_qty_milli), v.label, plain(v.price_cents), plain(v.cost_cents)].map(quote),
     v.barcodes.length > 1 ? quote(v.barcodes.join('|')) : quoteCode(v.barcodes[0] ?? ''),
+    '', v.low_stock_milli === null ? '' : plainQty(v.low_stock_milli), // today's stock would be wrong by the time the file comes back
   ].join(',')))
   return `\ufeff${[columns.join(','), ...lines].join('\r\n')}\r\n`
 }
 
+const plainQty = (milli: number) => String(milli / 1000)
+
 export const templateCsv = '\ufeff' + [
-  columns.join(','), 'Red dhal,රතු පරිප්පු,மைசூர் பருப்பு,Dry goods,kg,,295,250,', 'Chilli powder,,,Dry goods,100g,,120,95,',
-  'Milk powder,,,Tea time,pcs,400 g,1100,1010,"=""2000000000046"""', 'Milk powder,,,Tea time,pcs,1 kg,2650,2480,"=""2000000000053"""',
+  columns.join(','), 'Red dhal,රතු පරිප්පු,மைசூர் பருப்பு,Dry goods,kg,,295,250,,12.5,5', 'Chilli powder,,,Dry goods,100g,,120,95,,2000,500',
+  'Milk powder,,,Tea time,pcs,400 g,1100,1010,"=""2000000000046""",24,6', 'Milk powder,,,Tea time,pcs,1 kg,2650,2480,"=""2000000000053""",,',
 ].join('\r\n') + '\r\n'
 
-export type CsvProblem = 'csvName' | 'csvPrice' | 'csvCost' | 'csvUnit' | 'csvUnitChange' | 'csvBarcode' | 'csvBarcodeTwice' | 'csvTwice' | 'csvSize' | 'csvLost' | 'csvLong'
+export type CsvProblem = 'csvName' | 'csvPrice' | 'csvCost' | 'csvStock' | 'csvUnit' | 'csvUnitChange' | 'csvBarcode' | 'csvBarcodeTwice' | 'csvTwice' | 'csvSize' | 'csvLost' | 'csvLong'
 export interface Plan {
   inputs: ProductInput[]; categories: CategoryRow[]
   added: number; changed: number; same: number
   problems: { row: number; what: CsvProblem; value: string }[]
   prices: { name: string; from: number; to: number }[]
+  /** Opening stock. A file never overwrites a product already being counted: it has sold since the file was made. */
+  counts: Count[]; stockKept: number
 }
 
 /** Works out what a file would do, without doing it. Null if the heading row cannot be understood. */
-export function planImport(rows: string[][], cat: Catalogue, costs: Map<string, number>): Plan | null {
+export function planImport(rows: string[][], cat: Catalogue, costs: Map<string, number>, levels: Levels = new Map()): Plan | null {
   const tidy = (s: string) => s.toLowerCase().replace(/[\s_.()-]/g, '')
   const at = new Map<Column, number>()
   rows[0]?.forEach((h, i) => { const k = columns.find(c => tidy(c) === tidy(h) || also[c].includes(tidy(h))); if (k && !at.has(k)) at.set(k, i) })
   if (!at.has('price') || !(at.has('name') || at.has('barcode'))) return null
 
   const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
-  const plan: Plan = { inputs: [], categories: [], added: 0, changed: 0, same: 0, problems: [], prices: [] }
+  const plan: Plan = { inputs: [], categories: [], added: 0, changed: 0, same: 0, problems: [], prices: [], counts: [], stockKept: 0 }
   const drafts = new Map<string, ProductInput>(), before = new Map<string, string>()
   const byName = new Map<string, string[]>() // name -> product ids
   const shelves = new Map(cat.categories.flatMap(c => [c.name, c.name_si, c.name_ta].filter(n => n !== null).map(n => [key(n), c.id])))
@@ -133,6 +149,8 @@ export function planImport(rows: string[][], cat: Catalogue, costs: Map<string, 
     const pid = owner?.productId ?? sameName.find(id => draft(id).category_id === wantShelf) ?? sameName[0]
     const old = pid ? draft(pid) : undefined
     if (old && unit && unit.unit !== old.unit) { bad('csvUnitChange', get('unit')); continue }
+    const counted = old?.unit ?? unit?.unit ?? 'pcs', stock = get('stock') ? parseQty(get('stock'), counted) : null, low = get('low_stock') ? parseQty(get('low_stock'), counted) : null
+    if ((get('stock') && stock === null) || (get('low_stock') && low === null)) { bad('csvStock', stock === null && get('stock') ? get('stock') : get('low_stock')); continue }
     const variant = old?.variants.find(v => (owner ? v.id === owner.id : key(v.label) === key(size)))
     if (old && !variant && (!size || old.variants.some(v => !v.label))) { bad('csvSize', name); continue }
     if (owner && old && size && old.variants.some(v => v.id !== owner.id && key(v.label) === key(size))) { bad('csvSize', size); continue }
@@ -143,14 +161,14 @@ export function planImport(rows: string[][], cat: Catalogue, costs: Map<string, 
     seen.add(id)
     codes.forEach(c => codesSeen.set(c.replace(/^0/, ''), id))
 
-    const p: ProductInput = old ?? { id: newId(), category_id: '', name, name_si: null, name_ta: null, unit: unit?.unit ?? 'pcs', photo_path: null, on_grid: true, variants: [] }
+    const p: ProductInput = old ?? { id: newId(), category_id: '', name, name_si: null, name_ta: null, unit: unit?.unit ?? 'pcs', photo_path: null, track_stock: true, on_grid: true, variants: [] }
     if (!old) { drafts.set(p.id, p); byName.set(key(name), [...sameName, p.id]) }
     // An empty cell leaves what is already there.
     if (name) p.name = name
     if (get('name_si')) p.name_si = get('name_si')
     if (get('name_ta')) p.name_ta = get('name_ta')
     if (!old || get('category')) p.category_id = shelf(get('category'))
-    const v: VariantInput = variant ?? { id, label: size, price_cents: price, price_qty_milli: unit?.qty ?? usualPriceQty(p.unit), cost_cents: null, barcodes: [] }
+    const v: VariantInput = variant ?? { id, label: size, price_cents: price, price_qty_milli: unit?.qty ?? usualPriceQty(p.unit), cost_cents: null, low_stock_milli: null, barcodes: [] }
     if (variant) {
       const qty = unit?.qty ?? v.price_qty_milli
       if (v.price_cents !== price || v.price_qty_milli !== qty) plan.prices.push({ name: [p.name, v.label].filter(Boolean).join(' '), from: v.price_cents, to: price })
@@ -159,6 +177,8 @@ export function planImport(rows: string[][], cat: Catalogue, costs: Map<string, 
       if (size) v.label = size
     } else p.variants.push(v)
     if (cost !== null) v.cost_cents = cost
+    if (low !== null) v.low_stock_milli = low
+    if (stock !== null) { if (levels.has(id)) plan.stockKept += levels.get(id) === stock ? 0 : 1; else plan.counts.push({ variant_id: id, qty_milli: stock }) }
     for (const c of codes) if (!v.barcodes.includes(c) && !(variant && cat.barcode(c)?.id === id)) v.barcodes.push(c)
   }
   for (const [id, d] of drafts) {

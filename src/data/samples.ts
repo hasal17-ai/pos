@@ -54,10 +54,10 @@ export async function seedSamples(db: PosDb) {
       await db.categories.add({ id: category_id, name, name_si, name_ta, sort: s, ...kept })
       for (const [key, unit, en, si, ta, variants, per = 1] of list) {
         const product_id = id('b000', ++p)
-        await db.products.add({ id: product_id, category_id, unit, name: en, name_si: si, name_ta: ta, photo_path: `sample:${key}`, on_grid: true, sort: p, ...kept })
+        await db.products.add({ id: product_id, category_id, unit, name: en, name_si: si, name_ta: ta, photo_path: `sample:${key}`, track_stock: true, on_grid: true, sort: p, ...kept })
         for (const [i, [label, rupees, barcode]] of variants.entries()) {
           const variant_id = id('9000', ++v)
-          await db.variants.add({ id: variant_id, product_id, label, price_cents: rupees * 100, price_qty_milli: per * 1000, sort: i, ...kept })
+          await db.variants.add({ id: variant_id, product_id, label, price_cents: rupees * 100, price_qty_milli: per * 1000, low_stock_milli: null, sort: i, ...kept })
           if (barcode) await db.barcodes.add({ barcode, variant_id, ...kept })
         }
       }

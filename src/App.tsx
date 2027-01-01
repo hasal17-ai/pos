@@ -8,6 +8,7 @@ import { LangContext, translator, useLang, type Lang } from './lib/i18n'
 import { applyTheme, readPref, writePref, type Theme } from './lib/prefs'
 import { loadPrinter, savePrinter, type PrinterSettings } from './lib/printer'
 import { loadShop, saveShop, type Shop } from './lib/shop'
+import { useStock } from './lib/stock'
 import { PrinterSheet } from './sell/PrinterSheet'
 import { SellScreen } from './sell/SellScreen'
 import { Icon } from './ui/art'
@@ -15,6 +16,7 @@ import { Segments } from './ui/Keypad'
 import { Sheet } from './ui/Sheet'
 
 const ProductsScreen = lazy(() => import('./products/ProductsScreen'))
+const StockScreen = lazy(() => import('./stock/StockScreen'))
 
 interface Ready { shop: Shop; cat: Catalogue; cart: Cart; printer: PrinterSettings }
 
@@ -33,8 +35,8 @@ async function loadCounter(): Promise<{ cat: Catalogue; cart: Cart }> {
   return { cat, cart: { ...cart, lines: cart.lines.filter(l => cat.has(l.variantId)) } }
 }
 
-type Screen = 'sell' | 'products'
-const screenNow = (): Screen => (location.hash === '#/products' ? 'products' : 'sell')
+type Screen = 'sell' | 'products' | 'stock'
+const screenNow = (): Screen => (location.hash === '#/products' ? 'products' : location.hash === '#/stock' ? 'stock' : 'sell')
 
 function useOnline() {
   const [online, set] = useState(navigator.onLine)
@@ -83,10 +85,10 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
     addEventListener('popstate', f)
     return () => removeEventListener('popstate', f)
   }, [arrive])
-  const openProducts = (code?: string) => {
+  const go = (to: 'products' | 'stock', code?: string) => {
     setNewCode(code)
     setDisplay(false)
-    history.pushState({ inside: true }, '', '#/products')
+    history.pushState({ inside: true }, '', `#/${to}`)
     void arrive()
   }
   const openSell = () => {
@@ -94,6 +96,7 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
     history.replaceState(null, '', location.pathname)
     void arrive()
   }
+  const openProducts = (code?: string) => go('products', code)
   const reload = useCallback(async () => { const cat = await loadCatalogue(db); setReady(r => r && { ...r, cat }) }, [])
 
   if (broken) return <Stop title={t('dbTitle')} hint={t('dbHint')} />
@@ -106,11 +109,13 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
   return (
     <>
       {screen === 'products' ? <Suspense fallback={<Loading />}><ProductsScreen shop={ready.shop} cat={ready.cat} newCode={newCode} reload={reload} onBack={openSell} /></Suspense> :
+        screen === 'stock' ? <Suspense fallback={<Loading />}><StockScreen shop={ready.shop} cat={ready.cat} reload={reload} onBack={openSell} /></Suspense> :
       <SellScreen shop={ready.shop} cat={ready.cat} printer={ready.printer} startCart={ready.cart} online={online} openPrinter={() => setPrinting(true)} openMenu={() => setDisplay(true)} openProducts={openProducts} update={needRefresh ? () => void updateServiceWorker(true) : null} />}
       {display && (
         <Sheet title={t('menu')} onClose={() => setDisplay(false)}>
           <div className="grid gap-2 mb-5">
-            <button className="btn min-h-key justify-start text-price" onClick={() => openProducts()}><Icon name="box" />{t('products')}</button>
+            <button className="btn min-h-key justify-start text-price" onClick={() => openProducts()}><Icon name="tag" />{t('products')}</button>
+            <StockButton cat={ready.cat} onClick={() => go('stock')} />
             <button className="btn min-h-key justify-start text-price" onClick={() => { setDisplay(false); setPrinting(true) }}><Icon name="print" />{t('printerTitle')}</button>
           </div>
           <h3 className="text-price mb-2">{t('language')}</h3>
@@ -122,6 +127,12 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
       {printing && <PrinterSheet shop={ready.shop} printer={ready.printer} cat={ready.cat} onClose={() => setPrinting(false)} onShop={d => change({ shop: { ...ready.shop, ...d } })} onPrinter={p => change({ printer: { ...ready.printer, ...p } })} />}
     </>
   )
+}
+
+function StockButton({ cat, onClick }: { cat: Catalogue; onClick: () => void }) {
+  const { t } = useLang()
+  const { low } = useStock(cat)
+  return <button className="btn min-h-key justify-start text-price" onClick={onClick}><Icon name="box" />{t('stock')}{low.length > 0 && <span className="mark ml-auto text-small">{t('lowMenu', { n: low.length })}</span>}</button>
 }
 
 function Loading() {

@@ -6,15 +6,24 @@ const MIN = 6
 /** When a sheet over a screen also listens, only the newest one hears the scan. */
 const listening: symbol[] = []
 
+const field = () => { const el = document.activeElement; return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type !== 'checkbox') ? el : null }
+function putBack(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  if (!el.isConnected || el.value === value) return
+  const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value) // the real setter, so React notices
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 /**
  * USB scanners type like a keyboard and finish with Enter. This spots that burst anywhere on the
  * screen and swallows the Enter, so a scan can never press Pay or confirm a payment by accident.
+ * If the cursor was in a field, the field gets back what it held before the scan.
  */
 export function useScanner(onScan: (code: string) => void) {
   const cb = useRef(onScan)
   cb.current = onScan
   useEffect(() => {
-    let buf = '', last = 0
+    let buf = '', last = 0, before: { el: HTMLInputElement | HTMLTextAreaElement; value: string } | null = null
     const me = Symbol('scanner')
     listening.push(me)
     const onKey = (e: KeyboardEvent) => {
@@ -25,10 +34,12 @@ export function useScanner(onScan: (code: string) => void) {
         if (quick && buf.length >= MIN) {
           e.preventDefault()
           e.stopImmediatePropagation()
+          if (before) putBack(before.el, before.value)
           cb.current(buf)
         }
         buf = ''
       } else if (e.key.length === 1) {
+        if (!quick || !buf) { const el = field(); before = el && { el, value: el.value } }
         buf = (quick ? buf : '') + e.key
         last = e.timeStamp
       }

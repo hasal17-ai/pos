@@ -40,6 +40,7 @@ insert into stock_movements (id,shop_id,variant_id,reason,qty_milli,sale_item_id
 
 \echo --- data rules
 select pg_temp.ok('stock level follows movements: 10.000 - 0.375 kg', (select on_hand_milli = 9625 from stock_levels));
+select pg_temp.ok('goods received mark the size as counted, a sale does not undo it', (select counted_at is not null from stock_levels));
 select pg_temp.ok('change from Rs. 500 is Rs. 389', (select change_cents = 38900 from sale_payments));
 select pg_temp.refused('same bill number twice on one device', $q$insert into sales select gen_random_uuid(),shop_id,device_id,session_id,bill_seq,bill_no,cashier_id,customer_id,gross_cents,discount_cents,tax_cents,tax_inclusive,rounding_cents,total_cents,sold_at,synced_at,synced_by from sales$q$, '23505');
 select pg_temp.refused('sale whose total does not add up', $q$insert into sales select gen_random_uuid(),shop_id,device_id,session_id,2,'A-000002',cashier_id,customer_id,gross_cents,discount_cents,tax_cents,tax_inclusive,rounding_cents,total_cents+1,sold_at,synced_at,synced_by from sales$q$, '23514');

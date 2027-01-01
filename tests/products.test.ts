@@ -6,7 +6,7 @@ import { addPiece, computeBill, emptyCart } from '../src/lib/cart'
 import { loadCatalogue, type Catalogue } from '../src/lib/catalogue'
 import { decodeCsv, exportCsv, parseCsv, parseUnit, planImport, templateCsv } from '../src/lib/csv'
 import { PosDb } from '../src/lib/db'
-import { BarcodeTaken, goodBarcode, hideProducts, inputOf, isOnBills, loadCosts, parseMoney, priceHistory, saveProducts, type ProductInput } from '../src/lib/products'
+import { BarcodeTaken, goodBarcode, hideProducts, inputOf, unitInUse, loadCosts, parseMoney, priceHistory, saveProducts, type ProductInput } from '../src/lib/products'
 import { completeSale } from '../src/lib/sales'
 import { loadShop, type Shop } from '../src/lib/shop'
 
@@ -50,7 +50,7 @@ describe('saving products', () => {
     const milk = await input('milk powder 400'), gone = milk.variants[1]!
     const bill = computeBill(addPiece(emptyCart, { id: gone.id, priceCents: 265000, priceQtyMilli: 1000 }, 'l'), 1000)
     await completeSale(db, shop, cat, { saleId: 's', bill, rounding: 0, payments: [{ id: 'p', method: 'card', amount: 265000, tendered: null, reference: '' }] })
-    expect(await isOnBills(db, [gone.id])).toBe(true)
+    expect(await unitInUse(db, [gone.id])).toBe(true)
     await saveProducts(db, shop, [{ ...milk, variants: [milk.variants[0]!] }])
     await reload()
     expect(cat.search('milk powder 400')[0]!.variants).toHaveLength(1)
@@ -72,7 +72,7 @@ describe('saving products', () => {
     old.close()
     const now = new PosDb('old-till')
     expect((await loadCatalogue(now)).shelves[0]!.products[0]!.row).toMatchObject({ name: 'Rice', archived_at: null })
-    expect(await isOnBills(now, ['v'])).toBe(true)
+    expect(await unitInUse(now, ['v'])).toBe(true)
   })
 })
 

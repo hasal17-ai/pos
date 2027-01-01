@@ -1,0 +1,185 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const tap = (p: Page, name: string | RegExp) => p.getByRole('button', { name, exact: typeof name === 'string' }).click()
+const scan = (p: Page, code: string) => p.evaluate(c => { for (const key of [...c, 'Enter']) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) }, code)
+const rows = <T,>(page: Page, table: string) => page.evaluate(async t => {
+  const name = (await indexedDB.databases())[0]!.name!
+  const d = await new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+  const all = await new Promise<unknown[]>((ok, no) => { const r = d.transaction(t).objectStore(t).getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+  d.close()
+  return all
+}, table) as Promise<T[]>
+const openStock = async (page: Page) => {
+  await page.getByRole('button', { name: /^Menu/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /^Stock/ }).click()
+  await expect(page.getByRole('heading', { name: 'Stock', exact: true })).toBeVisible()
+}
+const row = (page: Page, name: string) => page.locator('.ledger button', { hasText: name }).first()
+const view = (page: Page, name: RegExp) => page.getByRole('radio', { name }).or(page.getByRole('button', { name })).first().click()
+/** Gives one product a first count through the screen. */
+const count = async (page: Page, name: string, qty: string) => {
+  await page.getByRole('textbox', { name: 'Search or scan a product' }).fill(name)
+  await row(page, name).click()
+  await page.getByRole('dialog').getByLabel(/there now/).fill(qty)
+  await tap(page, 'Save')
+  await expect(page.getByText('Stock updated')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pos.lang', 'en'))
+  await page.goto('/')
+  await expect(page.locator('.item').first()).toBeVisible()
+})
+
+test('count, sell until low, and the warning shows on the shelf and in the menu', async ({ page }) => {
+  await openStock(page)
+  await expect(page.getByText('Count what is on your shelves once')).toBeVisible()
+  await count(page, 'Bread', '3')
+  await page.keyboard.press('Escape')
+  await tap(page, 'Back to selling')
+  const bread = page.locator('.item', { hasText: 'Bread' }).first()
+  await expect(bread.locator('.item-left')).toHaveCount(0)
+  for (let i = 0; i < 3; i++) await bread.click()
+  await expect(page.getByText(/stock says only/)).toHaveCount(0) // exactly what there is: no warning
+  await bread.click()
+  await expect(page.getByText('stock says only 3 left')).toBeVisible()
+  await page.keyboard.press('F9')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Card', exact: true }).click()
+  await dialog.getByRole('button', { name: /^Card paid/ }).click()
+  await expect(page.getByText(/saved/).first()).toBeVisible()
+  await expect(bread.locator('.item-left')).toHaveText('None left')
+  await expect(page.getByRole('button', { name: 'Menu, 1 running low' })).toBeVisible()
+  const level = (await rows<{ on_hand_milli: number; counted_at: string | null }>(page, 'stock_levels')).find(l => l.counted_at)!
+  expect(level.on_hand_milli).toBe(-1000)
+  await openStock(page)
+  await expect(row(page, 'Bread')).toContainText('-1')
+})
+
+test('goods in by scanner: same code twice is two, cost is updated', async ({ page }) => {
+  const codes = await rows<{ barcode: string; variant_id: string }>(page, 'barcodes')
+  const [a, b] = [codes[0]!, codes.find(c => c.variant_id !== codes[0]!.variant_id)!]
+  await openStock(page)
+  await page.getByRole('button', { name: 'Goods in' }).first().click()
+  const d = page.getByRole('dialog')
+  await scan(page, a.barcode)
+  await expect(d.locator(`#in-${a.variant_id}`)).toHaveValue('1')
+  await scan(page, a.barcode)
+  await expect(d.locator(`#in-${a.variant_id}`)).toHaveValue('2')
+  await scan(page, b.barcode)
+  await d.locator(`#in-${b.variant_id}`).fill('24')
+  await d.locator(`#cost-${b.variant_id}`).fill('99.50')
+  await d.getByLabel(/Supplier/).fill('Inv 88')
+  await tap(page, 'Add 2 to stock')
+  await expect(page.getByText('Stock updated')).toBeVisible()
+  const levels = new Map((await rows<{ variant_id: string; on_hand_milli: number }>(page, 'stock_levels')).map(l => [l.variant_id, l.on_hand_milli]))
+  expect([levels.get(a.variant_id), levels.get(b.variant_id)]).toEqual([2000, 24000])
+  expect((await rows<{ variant_id: string; cost_cents: number }>(page, 'costs')).find(c => c.variant_id === b.variant_id)!.cost_cents).toBe(9950)
+  expect((await rows<{ note: string }>(page, 'stock_movements')).every(m => m.note === 'Inv 88')).toBe(true)
+})
+
+test('goods in refuses an empty quantity and asks before throwing typing away', async ({ page }) => {
+  await openStock(page)
+  await page.getByRole('button', { name: 'Goods in' }).first().click()
+  const d = page.getByRole('dialog')
+  await d.getByRole('textbox', { name: 'Search or scan a product' }).fill('dhal')
+  await d.getByRole('button', { name: /dhal/i }).first().click()
+  await tap(page, 'Add 1 to stock')
+  await expect(d.getByText('Type a quantity')).toBeVisible()
+  await page.keyboard.type('12.5')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await tap(page, 'Keep editing')
+  await tap(page, 'Add 1 to stock')
+  await expect(page.getByText('Stock updated')).toBeVisible()
+  expect((await rows<{ qty_milli: number }>(page, 'stock_movements')).map(m => m.qty_milli)).toEqual([12500])
+})
+
+test('take out needs a reason and cannot take more than there is', async ({ page }) => {
+  await openStock(page)
+  await count(page, 'Bread', '10')
+  await row(page, 'Bread').click()
+  const d = page.getByRole('dialog')
+  await tap(page, 'Take out')
+  await d.getByLabel('Quantity').fill('11')
+  await expect(d.getByText(/There are only 10/)).toBeVisible()
+  await d.getByLabel('Quantity').fill('2')
+  await tap(page, 'Save')
+  await expect(d).toBeVisible()
+  await view(page, /^Expired$/)
+  await d.getByLabel('Note (optional)').fill('Poya')
+  await tap(page, 'Save')
+  await expect(page.getByText('Stock updated').first()).toBeVisible()
+  await row(page, 'Bread').click()
+  await expect(d).toContainText('Expired')
+  await expect(d).toContainText('-2')
+  await expect(d).toContainText('Poya')
+  await expect(d).toContainText('First count')
+})
+
+test('count the shelves: several at once, a scan jumps to its product and does not spoil the number', async ({ page }) => {
+  const code = (await rows<{ barcode: string; variant_id: string }>(page, 'barcodes'))[0]!
+  await openStock(page)
+  await page.getByRole('button', { name: 'Count', exact: true }).first().click()
+  const d = page.getByRole('dialog'), inputs = d.locator('li input')
+  await inputs.nth(0).fill('7')
+  await inputs.nth(0).press('Enter')
+  await expect(inputs.nth(1)).toBeFocused()
+  const second = await inputs.nth(1).getAttribute('id')
+  await page.keyboard.type('5')
+  await page.waitForTimeout(300) // a person puts down the pen and picks up the scanner
+  await page.keyboard.type(code.barcode + '\n')
+  await expect(d.locator(`#n-${code.variant_id}`)).toBeFocused()
+  await d.locator(`#n-${code.variant_id}`).fill('3')
+  await d.getByRole('button', { name: /^Save \d counts$/ }).click()
+  await expect(page.getByText('Stock updated')).toBeVisible()
+  const levels = new Map((await rows<{ variant_id: string; on_hand_milli: number }>(page, 'stock_levels')).map(l => [`n-${l.variant_id}`, l.on_hand_milli]))
+  expect(levels.get(`n-${code.variant_id}`)).toBe(3000)
+  if (second !== `n-${code.variant_id}`) expect(levels.get(second!)).toBe(5000)
+})
+
+test('warning level set on the product', async ({ page }) => {
+  await openStock(page)
+  await count(page, 'Bread', '6')
+  await row(page, 'Bread').click()
+  await tap(page, 'Edit product')
+  const d = page.getByRole('dialog')
+  await expect(d.getByText('In stock', { exact: true })).toBeVisible()
+  await d.getByLabel(/^Warn me at/).fill('6')
+  await d.getByRole('button', { name: /^Save/ }).click()
+  await expect(d).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Search or scan a product' }).fill('')
+  await view(page, /^Low \(1\)/)
+  await expect(row(page, 'Bread')).toContainText('Warn at 6')
+  await tap(page, 'Back to selling')
+  await expect(page.locator('.item', { hasText: 'Bread' }).first().locator('.item-left')).toHaveText('6 left')
+})
+
+test('works offline, and the screen opens by its address', async ({ page, context }) => {
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => 1))
+  await page.waitForTimeout(800)
+  await context.setOffline(true)
+  await page.goto('/#/stock')
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Stock', exact: true })).toBeVisible()
+  await count(page, 'Bread', '4')
+  await page.reload()
+  await page.getByRole('textbox', { name: 'Search or scan a product' }).fill('Bread')
+  await expect(row(page, 'Bread')).toContainText('4')
+})
+
+for (const [lang, w, h] of [['en', 360, 640], ['si', 360, 640], ['ta', 360, 640], ['ta', 1280, 720]] as const) {
+  test(`stock fits without sideways scrolling: ${lang} ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h })
+    await page.addInitScript(l => localStorage.setItem('pos.lang', l), lang)
+    await page.goto('/#/stock')
+    await page.reload()
+    const fits = () => page.evaluate(() => { const d = document.querySelector('dialog[open]'); return document.documentElement.scrollWidth <= innerWidth && (!d || d.scrollWidth <= d.clientWidth + 1) })
+    await expect(page.locator('.ledger button').first()).toBeVisible()
+    expect(await fits()).toBe(true)
+    await page.locator('.ledger button').first().click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(await fits()).toBe(true)
+  })
+}

@@ -4,10 +4,11 @@ import type { Catalogue } from './catalogue'
 import { newId, type PosDb, type SaleItemRow, type SalePaymentRow, type SaleRow } from './db'
 import type { Payment } from './payment'
 import type { Shop } from './shop'
+import { moveStock } from './stock'
 
 /**
  * Saves a finished bill. Everything is one transaction: the bill, its items and payments, the
- * upload queue entry, the next bill number, and clearing the cart. Either all of it is on the
+ * upload queue entry, the stock that leaves the shelf, the next bill number, and clearing the cart. Either all of it is on the
  * device or none of it is, and the same saleId can only be saved once.
  */
 export async function completeSale(db: PosDb, shop: Shop, cat: Catalogue, o: {
@@ -17,7 +18,7 @@ export async function completeSale(db: PosDb, shop: Shop, cat: Catalogue, o: {
   const total = bill.total + o.rounding
   if (!bill.lines.length || o.payments.reduce((a, p) => a + p.amount, 0) !== total) throw new Error('Payments do not match the bill')
 
-  return db.transaction('rw', [db.sales, db.sale_items, db.sale_payments, db.outbox, db.meta], async () => {
+  return db.transaction('rw', [db.sales, db.sale_items, db.sale_payments, db.outbox, db.meta, db.stock_movements, db.stock_levels], async () => {
     const already = await db.sales.get(saleId)
     if (already) return already
 
@@ -44,6 +45,7 @@ export async function completeSale(db: PosDb, shop: Shop, cat: Catalogue, o: {
     await db.sales.add(sale)
     await db.sale_items.bulkAdd(items)
     await db.sale_payments.bulkAdd(payments)
+    await moveStock(db, shop, items.filter(i => cat.variant(i.variant_id).tracked).map(i => ({ variant_id: i.variant_id, reason: 'sale', qty_milli: -i.qty_milli, sale_item_id: i.id })), sale.sold_at)
     await db.outbox.add({ kind: 'record_sale', ref_id: saleId, created_at: sale.sold_at })
     await db.meta.bulkPut([{ key: 'bill_seq', value: seq }, { key: 'cart', value: emptyCart }])
     return sale

@@ -12,6 +12,7 @@ import { loadSale, receiptLang, receiptRows } from '../lib/receipt'
 import { billNo, completeSale } from '../lib/sales'
 import { beep, useScanner } from '../lib/scanner'
 import type { Shop } from '../lib/shop'
+import { isLow, stockText, useStock } from '../lib/stock'
 import { Icon } from '../ui/art'
 import { BigMoney } from '../ui/Money'
 import { Sheet } from '../ui/Sheet'
@@ -48,6 +49,9 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
   const held = useLiveQuery(() => db.held.orderBy('held_at').toArray(), [], [] as HeldBill[])
   const saved = useLiveQuery(() => db.sales.count(), [], 0)
   const seq = useLiveQuery(async () => ((await db.meta.get('bill_seq'))?.value as number | undefined) ?? 0, [], 0)
+  const { levels, low } = useStock(cat)
+  const stock = useRef(levels)
+  stock.current = levels
   const bill = useMemo(() => computeBill(cart, shop.maxDiscountBp), [cart, shop.maxDiscountBp])
   const no = billNo(shop, seq + 1)
 
@@ -60,12 +64,18 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
 
   /** Every cart change is also written to the device, so a flat battery does not lose the open bill. */
   const change = useCallback((f: (c: Cart) => Cart) => {
-    const next = f(cartRef.current)
+    const old = cartRef.current, next = f(old)
     cartRef.current = next
     setCart(next)
     if (next.lines.length) setLast(null)
     db.meta.put({ key: 'cart', value: next }).catch(console.error)
-  }, [])
+    // Say it once, as the bill passes what is on the shelf. Stock figures are often wrong, so it never stops a sale.
+    const wants = (c: Cart, id: string) => c.lines.reduce((a, l) => a + (l.variantId === id ? l.qtyMilli : 0), 0)
+    for (const id of new Set(next.lines.map(l => l.variantId))) {
+      const have = stock.current.get(id), v = cat.variant(id)
+      if (v.tracked && have !== undefined && wants(next, id) > have && (wants(old, id) <= have && wants(next, id) > wants(old, id))) say(t('stockOver', { name: cat.fullName(v, lang), qty: stockText(Math.max(0, have), v.unit) }))
+    }
+  }, [cat, lang, say, t])
   const showCart = (c: Cart) => { cartRef.current = c; setCart(c); if (c.lines.length) setLast(null) }
 
   const pickVariant = useCallback((v: Variant) => {
@@ -219,6 +229,17 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
     return m
   }, [cart, cat])
 
+  const left = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const p of cat.active) {
+      const v = p.variants.find(x => isLow(x, levels))
+      if (!v) continue
+      const n = levels.get(v.id)!
+      // With several sizes, only the size itself can say how many: the tile just warns.
+      m.set(p.row.id, n <= 0 && p.variants.every(x => (levels.get(x.id) ?? 1) <= 0) ? t('stockNone') : p.variants.length > 1 ? `${v.label}: ${stockText(Math.max(0, n), v.unit)}` : t('stockLeft', { qty: stockText(n, v.unit) }))
+    }
+    return m
+  }, [cat, levels, t])
   const line = open && 'id' in open ? bill.lines.find(l => l.id === open.id) : undefined
   const lineVariant = line && cat.variant(line.variantId)
   const receipt = <Receipt shopName={shop.name || t('practice')} billNo={no} bill={bill} cat={cat} last={last} actions={actions} />
@@ -236,7 +257,7 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
             {query ? <button className="min-h-tap min-w-tap grid place-items-center" aria-label={t('clearSearch')} onClick={() => { setQuery(''); searchRef.current?.focus() }}><Icon name="close" /></button> : <kbd className="kbd mr-3">F2</kbd>}
           </div>
           <button className="btn px-3" aria-label={t('camera')} title={t('camera')} onClick={() => { setCamNote(null); setOpen({ kind: 'camera' }) }}><Icon name="camera" /></button>
-          <button className="btn px-3" aria-label={t('menu')} title={t('menu')} onClick={openMenu}><Icon name="menu" /></button>
+          <button className="btn px-3" aria-label={low.length ? `${t('menu')}, ${t('lowMenu', { n: low.length })}` : t('menu')} title={t('menu')} onClick={openMenu}><span className="relative"><Icon name="menu" />{low.length > 0 && <span className="absolute -top-2 -right-2 w-3.5 h-3.5 rounded-full bg-warn" style={{ border: '2px solid var(--counter)' }} />}</span></button>
         </div>
 
         <div className="flex items-center gap-2 px-3 sm:px-4 pt-2">
@@ -257,7 +278,7 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
         <div ref={scroller} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 pb-6">
           {query ? (
             results.length ? (
-              <section aria-label={t('results')} className="pt-4"><ShelfRow products={results.slice(0, 60)} cat={cat} counts={counts} onPick={p => { pick(p); setQuery('') }} /></section>
+              <section aria-label={t('results')} className="pt-4"><ShelfRow products={results.slice(0, 60)} cat={cat} counts={counts} left={left} onPick={p => { pick(p); setQuery('') }} /></section>
             ) : (
               <div className="py-10 max-w-md"><h2 className="text-title break-words">{t('noResults', { q: query })}</h2><p className="text-ink-soft mt-1">{t('noResultsHint')}</p></div>
             )
@@ -266,7 +287,7 @@ export function SellScreen({ shop, cat, startCart, online, printer, openPrinter,
           ) : cat.shelves.map(s => (
             <section key={s.row.id} id={`shelf-${s.row.id}`} className="pt-3">
               <h2 className="text-price">{(lang === 'si' && s.row.name_si) || (lang === 'ta' && s.row.name_ta) || s.row.name}</h2>
-              <ShelfRow products={s.products} cat={cat} counts={counts} onPick={pick} />
+              <ShelfRow products={s.products} cat={cat} counts={counts} left={left} onPick={pick} />
             </section>
           ))}
         </div>

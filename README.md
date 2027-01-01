@@ -2,7 +2,7 @@
 
 A point of sale web app for small shops in Sri Lanka. It installs from the browser, works offline, and speaks English, Sinhala and Tamil.
 
-**Status:** selling, receipts and products work, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing and the other screens come next, one at a time. Printing has been tested against simulated printers, not yet a real one.
+**Status:** selling, receipts, products and stock work, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing and the other screens come next, one at a time. Printing has been tested against simulated printers, not yet a real one.
 
 ## Run it
 
@@ -47,11 +47,23 @@ Open the menu, then Products. Scan a barcode there to open that product, or to s
 - Products are taken off sale, never deleted, so old bills stay correct. Price and cost changes are kept in the `audit` table.
 - Until accounts exist, anyone using the device can open this screen and see costs.
 
+## Stock
+
+Open the menu, then Stock.
+
+- Count each product once. Until then it shows "Not counted" and gives no warnings. Every sale after that takes it off.
+- **Goods in** adds a delivery. Scan the same item again for one more. A new cost replaces the old one.
+- **Count** sets what is really there. **Take out** is for goods that leave unsold, and needs a reason.
+- A product is low at the level set on it, or when it runs out. Stock never stops a sale, because the customer is holding the goods.
+- Every change is kept in `stock_movements` and is never edited. `stock_levels` holds the running total.
+- In a CSV, `stock` sets the first count only. It never overwrites a product already being counted.
+
 ## Where things are
 
 - `src/lib/money.ts`, `cart.ts`, `payment.ts`: all bill maths, in whole cents and thousandths
 - `src/lib/sales.ts`: saves a finished bill in one all-or-nothing step
 - `src/lib/receipt.ts`: what a receipt says. `drawReceipt.ts` draws it, `escpos.ts` and `printer.ts` send it
+- `src/lib/stock.ts`, `src/stock/`: stock rules and the Stock screens
 - `src/lib/products.ts`, `csv.ts`, `photo.ts`: saving products, spreadsheets and photos
 - `src/products/`: the Products screens
 - `src/sell/`: the Sell screen, receipt and printer screens

@@ -5,10 +5,11 @@ import { db, newId } from '../lib/db'
 import { useLang, type Strings } from '../lib/i18n'
 import { perText, rs, type Unit } from '../lib/money'
 import { shrinkPhoto } from '../lib/photo'
-import { BarcodeTaken, goodBarcode, isOnBills, MAX_PRICE, newCategory, parseMoney, priceHistory, saveProducts, usualPriceQty, type PriceChange } from '../lib/products'
+import { BarcodeTaken, goodBarcode, MAX_PRICE, newCategory, parseMoney, priceHistory, saveProducts, usualPriceQty, unitInUse, type PriceChange } from '../lib/products'
 import { when } from '../lib/receipt'
 import { beep, useScanner } from '../lib/scanner'
 import type { Shop } from '../lib/shop'
+import { loadLevels, parseQty, stockText, type Levels } from '../lib/stock'
 import { CameraSheet } from '../sell/CameraSheet'
 import { Icon, ProductArt } from '../ui/art'
 import { Check, Group, TextField } from '../ui/Fields'
@@ -16,32 +17,32 @@ import { Segments } from '../ui/Keypad'
 import { Sheet } from '../ui/Sheet'
 import { shelfName } from './ProductsScreen'
 
-interface SizeDraft { id: string; label: string; price: string; cost: string; qty: number; codes: string[]; typing: string }
-interface Draft { name: string; nameSi: string; nameTa: string; shelf: string; newShelf: string; unit: Unit; onGrid: boolean; photo: string | null; sizes: SizeDraft[] }
+interface SizeDraft { id: string; label: string; price: string; cost: string; low: string; stock: string; qty: number; codes: string[]; typing: string }
+interface Draft { name: string; nameSi: string; nameTa: string; shelf: string; newShelf: string; unit: Unit; track: boolean; onGrid: boolean; photo: string | null; sizes: SizeDraft[] }
 const NEW = 'new'
 const typed = (cents: number | null) => (cents === null ? '' : (cents / 100).toFixed(cents % 100 ? 2 : 0))
-const emptySize = (unit: Unit): SizeDraft => ({ id: newId(), label: '', price: '', cost: '', qty: usualPriceQty(unit), codes: [], typing: '' })
+const emptySize = (unit: Unit): SizeDraft => ({ id: newId(), label: '', price: '', cost: '', low: '', stock: '', qty: usualPriceQty(unit), codes: [], typing: '' })
 
-interface Loaded { draft: Draft; locked: boolean; history: PriceChange[] }
+interface Loaded { levels: Levels; draft: Draft; locked: boolean; history: PriceChange[] }
 async function load(cat: Catalogue, product?: Product, code?: string): Promise<Loaded> {
   const unit = product?.row.unit ?? 'pcs'
   if (!product) return {
-    locked: false, history: [],
-    draft: { name: '', nameSi: '', nameTa: '', shelf: cat.categories[0]?.id ?? NEW, newShelf: '', unit, onGrid: true, photo: null, sizes: [{ ...emptySize(unit), codes: code ? [code] : [] }] },
+    locked: false, history: [], levels: new Map(),
+    draft: { name: '', nameSi: '', nameTa: '', shelf: cat.categories[0]?.id ?? NEW, newShelf: '', unit, track: true, onGrid: true, photo: null, sizes: [{ ...emptySize(unit), codes: code ? [code] : [] }] },
   }
   const every = (await db.variants.where({ product_id: product.row.id }).primaryKeys()) as string[] // hidden sizes have bills too
-  const [costs, locked, history] = await Promise.all([db.costs.bulkGet(product.variants.map(v => v.id)), isOnBills(db, every), priceHistory(db, every)])
+  const [levels, costs, locked, history] = await Promise.all([loadLevels(db), db.costs.bulkGet(product.variants.map(v => v.id)), unitInUse(db, every), priceHistory(db, every)])
   const r = product.row
   return {
-    locked, history,
+    locked, history, levels,
     draft: {
-      name: r.name, nameSi: r.name_si ?? '', nameTa: r.name_ta ?? '', shelf: cat.categories.some(c => c.id === r.category_id) ? r.category_id : (cat.categories[0]?.id ?? NEW), newShelf: '', unit, onGrid: r.on_grid, photo: r.photo_path,
-      sizes: product.variants.map((v, i) => ({ id: v.id, label: v.label, price: typed(v.priceCents), cost: typed(costs[i]?.cost_cents ?? null), qty: v.priceQtyMilli, codes: cat.barcodesOf(v.id), typing: '' })),
+      name: r.name, nameSi: r.name_si ?? '', nameTa: r.name_ta ?? '', shelf: cat.categories.some(c => c.id === r.category_id) ? r.category_id : (cat.categories[0]?.id ?? NEW), newShelf: '', unit, track: r.track_stock, onGrid: r.on_grid, photo: r.photo_path,
+      sizes: product.variants.map((v, i) => ({ id: v.id, label: v.label, price: typed(v.priceCents), cost: typed(costs[i]?.cost_cents ?? null), low: v.lowMilli === null ? '' : String(v.lowMilli / 1000), stock: '', qty: v.priceQtyMilli, codes: cat.barcodesOf(v.id), typing: '' })),
     },
   }
 }
 
-interface Props { product?: Product; code?: string; shop: Shop; cat: Catalogue; onClose: () => void; onSaved: (name: string) => Promise<void>; onHide: (p: Product) => void }
+interface Props { product?: Product; code?: string; shop: Shop; cat: Catalogue; onClose: () => void; onSaved: (name: string) => Promise<void>; onHide?: (p: Product) => void }
 
 export function ProductSheet(props: Props) {
   const { t } = useLang()
@@ -51,16 +52,7 @@ export function ProductSheet(props: Props) {
   return <Form {...props} {...loaded} />
 }
 
-/** A scanner types into whatever field has the cursor. Takes those digits out again. */
-function removeTyped(code: string) {
-  const el = document.activeElement
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || !el.value.includes(code)) return
-  const at = el.value.lastIndexOf(code), proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
-  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, el.value.slice(0, at) + el.value.slice(at + code.length))
-  el.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, locked, history }: Props & Loaded) {
+function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, locked, history, levels }: Props & Loaded) {
   const { t, lang } = useLang()
   const [d, setD] = useState(first)
   const [blob, setBlob] = useState<Blob | null>(null)
@@ -86,9 +78,10 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
 
   const many = d.sizes.length > 1
   const check = (s: SizeDraft) => {
+    const low = s.low.trim() ? parseQty(s.low, d.unit) : null, stock = s.stock.trim() ? parseQty(s.stock, d.unit) : null
     const price = parseMoney(s.price), cost = s.cost.trim() ? parseMoney(s.cost) : null, label = s.label.trim().toLowerCase()
     return {
-      price, cost,
+      price, cost, low, stock, badLow: d.track && !!s.low.trim() && low === null, badStock: d.track && !!s.stock.trim() && stock === null,
       badPrice: !price || price > MAX_PRICE, badCost: !!s.cost.trim() && (cost === null || cost > MAX_PRICE),
       badLabel: many && (!label || d.sizes.some(x => x.id !== s.id && x.label.trim().toLowerCase() === label)),
     }
@@ -111,7 +104,6 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
   }
   const scanned = (code: string) => {
     const id = d.sizes.some(s => s.id === active.current) ? active.current : d.sizes[0]!.id
-    removeTyped(code)
     beep(addCode(id, code))
   }
   useScanner(code => { if (!asking) scanned(code) })
@@ -131,7 +123,7 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
     setProblem(null)
     const typing = d.sizes.find(s => s.typing.trim()) // typed a barcode but did not press Add
     if (typing && !addCode(typing.id, typing.typing)) return void setTimeout(() => body.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
-    if (!d.name.trim() || needShelf || d.sizes.some(s => { const c = check(s); return c.badPrice || c.badCost || c.badLabel })) {
+    if (!d.name.trim() || needShelf || d.sizes.some(s => { const c = check(s); return c.badPrice || c.badCost || c.badLabel || c.badLow || c.badStock })) {
       setTimeout(() => body.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus())
       return
     }
@@ -143,9 +135,9 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
     try {
       await saveProducts(db, shop, [{
         id: product?.row.id ?? newId(), category_id: d.shelf === NEW ? (known ?? made!).id : d.shelf, name: d.name.trim(), name_si: d.nameSi.trim() || null, name_ta: d.nameTa.trim() || null,
-        unit: d.unit, on_grid: d.onGrid, photo_path: photo ? `local:${photo.id}` : d.photo,
-        variants: d.sizes.map(s => { const c = check(s); return { id: s.id, label: s.label.trim(), price_cents: c.price!, price_qty_milli: s.qty, cost_cents: c.cost, barcodes: typing?.id === s.id ? [...new Set([...s.codes, typing.typing.trim()])] : s.codes } }),
-      }], { categories: made ? [made] : [], photo: photo ?? undefined })
+        unit: d.unit, track_stock: d.track, on_grid: d.onGrid, photo_path: photo ? `local:${photo.id}` : d.photo,
+        variants: d.sizes.map(s => { const c = check(s); return { id: s.id, label: s.label.trim(), price_cents: c.price!, price_qty_milli: s.qty, low_stock_milli: d.track ? c.low : null, cost_cents: c.cost, barcodes: typing?.id === s.id ? [...new Set([...s.codes, typing.typing.trim()])] : s.codes } }),
+      }], { categories: made ? [made] : [], photo: photo ?? undefined, counts: d.track ? d.sizes.flatMap(s => { const n = check(s).stock; return n === null ? [] : [{ variant_id: s.id, qty_milli: n }] }) : [] })
       await onSaved(d.name.trim())
     } catch (e) {
       console.error(e)
@@ -157,6 +149,7 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
 
   const units: { value: Unit; label: string }[] = [{ value: 'pcs', label: t('uPcs') }, { value: 'kg', label: t('uKg') }, { value: 'g', label: t('uG') }, { value: 'l', label: t('uL') }]
   const per = (s: SizeDraft) => perText(d.unit, s.qty).slice(1)
+  const unitNote = d.unit === 'pcs' ? '' : `, ${d.unit}`, whole = d.unit === 'kg' || d.unit === 'l' ? 'needQty' : 'needWhole'
   const hasPhoto = !!(blob || d.photo)
   const err = (bad: boolean, k: keyof Strings) => (tried && bad ? t(k) : undefined)
 
@@ -203,6 +196,13 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
               </div>
               {gain !== null && <p className={`-mt-1 mb-3 text-small ${gain < 0 ? 'text-danger font-semibold' : 'text-ink-soft'}`} role="status">{gain < 0 ? t('lossWarn', { amt: rs(-gain) }) : t('profit', { amt: rs(gain), pct: Math.round((gain * 100) / c.price!) })}</p>}
 
+              {d.track && (
+                <div className="grid grid-cols-2 gap-x-3 items-end">
+                  {levels.has(s.id) ? <div className="mb-3"><span className="block font-semibold mb-1">{t('inStock')}</span><p className="min-h-tap flex items-center tabular-nums font-semibold">{stockText(levels.get(s.id)!, d.unit)}</p></div>
+                    : <TextField id={`${id}-stock`} money label={t('inStockNow') + unitNote} value={s.stock} bad={err(c.badStock, whole)} onChange={stock => setSize(s.id, () => ({ stock }))} />}
+                  <TextField id={`${id}-low`} money label={t('warnField') + unitNote} value={s.low} bad={err(c.badLow, whole)} onChange={low => setSize(s.id, () => ({ low }))} />
+                </div>
+              )}
               <label htmlFor={`${id}-code`} className="block font-semibold mb-1">{t('barcode')}</label>
               {s.codes.length > 0 && <ul className="flex flex-wrap gap-2 mb-2">{s.codes.map(code => (
                 <li key={code} className="flex items-center rounded-control border border-edge pl-3 tabular-nums max-w-full"><span className="truncate">{code}</span>
@@ -220,7 +220,7 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
           )
         })}
         <button className="btn w-full mt-4" onClick={() => { const s = emptySize(d.unit); active.current = s.id; flushSync(() => setD(o => ({ ...o, sizes: [...o.sizes, { ...s, qty: o.sizes[0]!.qty }] }))); body.current?.querySelector<HTMLElement>(`#s${d.sizes.length}-label`)?.focus() }}><Icon name="plus" />{t('addSize')}</button>
-        <div className="mt-3"><Check label={t('onShelf')} hint={t('onShelfHint')} on={d.onGrid} set={onGrid => set({ onGrid })} /></div>
+        <div className="mt-3"><Check label={t('onShelf')} hint={t('onShelfHint')} on={d.onGrid} set={onGrid => set({ onGrid })} /><Check label={t('trackStock')} hint={t('trackHint')} on={d.track} set={track => set({ track })} /></div>
 
         {history.length > 0 && (
           <Group title={t('priceHistory')}>
@@ -229,7 +229,7 @@ function Form({ product, shop, cat, onClose, onSaved, onHide, draft: first, lock
             ))}</ul>
           </Group>
         )}
-        {product && <button className="btn w-full mt-5 text-danger" onClick={() => onHide(product)}>{t('hideProduct')}</button>}
+        {product && onHide && <button className="btn w-full mt-5 text-danger" onClick={() => onHide(product)}>{t('hideProduct')}</button>}
       </div>
 
       <div className="sheet-act">

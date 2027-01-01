@@ -2,7 +2,7 @@ import type { BarcodeRow, CategoryRow, PosDb, ProductRow, VariantRow } from './d
 import type { Unit } from './money'
 import type { Lang } from './i18n'
 
-export interface Variant { id: string; productId: string; label: string; priceCents: number; priceQtyMilli: number; unit: Unit }
+export interface Variant { id: string; productId: string; label: string; priceCents: number; priceQtyMilli: number; unit: Unit; lowMilli: number | null; tracked: boolean }
 export interface Product { row: ProductRow; variants: Variant[] }
 export interface Shelf { row: CategoryRow; products: Product[] }
 
@@ -25,7 +25,7 @@ export class Catalogue {
     for (const v of [...variants].sort(bySort)) {
       const p = this.byProduct.get(v.product_id)
       if (!p) continue
-      const out: Variant = { id: v.id, productId: v.product_id, label: v.label, priceCents: v.price_cents, priceQtyMilli: v.price_qty_milli, unit: p.row.unit }
+      const out: Variant = { id: v.id, productId: v.product_id, label: v.label, priceCents: v.price_cents, priceQtyMilli: v.price_qty_milli, unit: p.row.unit, lowMilli: v.low_stock_milli, tracked: p.row.track_stock }
       if (!v.archived_at) p.variants.push(out)
       this.byVariant.set(v.id, out)
     }

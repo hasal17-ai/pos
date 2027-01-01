@@ -3,12 +3,13 @@ import { newId, type AuditRow, type BarcodeRow, type CategoryRow, type CostRow, 
 import { parseFixed, type Unit } from './money'
 import type { Cart } from './cart'
 import type { Shop } from './shop'
+import { countStock, stockTables, type Count } from './stock'
 
 /** A whole product as the owner wants it. Saving replaces what was there; anything left out is hidden, not deleted. */
-export interface VariantInput { id: string; label: string; price_cents: number; price_qty_milli: number; cost_cents: number | null; barcodes: string[] }
+export interface VariantInput { id: string; label: string; price_cents: number; price_qty_milli: number; low_stock_milli: number | null; cost_cents: number | null; barcodes: string[] }
 export interface ProductInput {
   id: string; category_id: string; name: string; name_si: string | null; name_ta: string | null
-  unit: Unit; photo_path: string | null; on_grid: boolean; variants: VariantInput[]
+  unit: Unit; photo_path: string | null; track_stock: boolean; on_grid: boolean; variants: VariantInput[]
 }
 
 export const MAX_PRICE = 999_999_999
@@ -22,19 +23,19 @@ export const goodBarcode = (s: string) => /^[\x21-\x7e]{3,64}$/.test(s) && !/^\d
 export class BarcodeTaken extends Error { constructor(public code: string) { super(`Barcode ${code} is in use`) } }
 
 export function inputOf(p: Product, cat: Catalogue, costs: Map<string, number>): ProductInput {
-  const { id, category_id, name, name_si, name_ta, unit, photo_path, on_grid } = p.row
+  const { id, category_id, name, name_si, name_ta, unit, photo_path, track_stock, on_grid } = p.row
   return {
-    id, category_id, name, name_si, name_ta, unit, photo_path, on_grid,
-    variants: p.variants.map(v => ({ id: v.id, label: v.label, price_cents: v.priceCents, price_qty_milli: v.priceQtyMilli, cost_cents: costs.get(v.id) ?? null, barcodes: cat.barcodesOf(v.id) })),
+    id, category_id, name, name_si, name_ta, unit, photo_path, track_stock, on_grid,
+    variants: p.variants.map(v => ({ id: v.id, label: v.label, price_cents: v.priceCents, price_qty_milli: v.priceQtyMilli, low_stock_milli: v.lowMilli, cost_cents: costs.get(v.id) ?? null, barcodes: cat.barcodesOf(v.id) })),
   }
 }
 
 export const loadCosts = async (db: PosDb) => new Map((await db.costs.toArray()).map(c => [c.variant_id, c.cost_cents]))
 
 /** Saves one product or a whole import, all or nothing, and notes every price and cost change. */
-export async function saveProducts(db: PosDb, shop: Shop, inputs: ProductInput[], more: { categories?: CategoryRow[]; photo?: PhotoRow } = {}): Promise<void> {
+export async function saveProducts(db: PosDb, shop: Shop, inputs: ProductInput[], more: { categories?: CategoryRow[]; photo?: PhotoRow; counts?: Count[] } = {}): Promise<void> {
   const now = new Date().toISOString()
-  await db.transaction('rw', [db.categories, db.products, db.variants, db.barcodes, db.costs, db.photos, db.audit], async () => {
+  await db.transaction('rw', [db.categories, db.products, db.variants, db.barcodes, db.costs, db.photos, ...stockTables(db)], async () => {
     const [ps, vs, bs, cs] = await Promise.all([db.products.toArray(), db.variants.toArray(), db.barcodes.toArray(), db.costs.toArray()])
     const products = new Map(ps.map(p => [p.id, p])), variants = new Map(vs.map(v => [v.id, v])), barcodes = new Map(bs.map(b => [b.barcode, b])), costs = new Map(cs.map(c => [c.variant_id, c]))
     const ofProduct = new Map<string, VariantRow[]>(), ofVariant = new Map<string, BarcodeRow[]>()
@@ -52,7 +53,7 @@ export async function saveProducts(db: PosDb, shop: Shop, inputs: ProductInput[]
       for (const v of ofProduct.get(i.id) ?? []) if (!keep.has(v.id) && !v.archived_at) putV.set(v.id, { ...v, archived_at: now, updated_at: now })
       for (const [n, v] of list.entries()) {
         const was = variants.get(v.id)
-        putV.set(v.id, { id: v.id, product_id: i.id, label: v.label, price_cents: v.price_cents, price_qty_milli: v.price_qty_milli, sort: n, archived_at: null, updated_at: now })
+        putV.set(v.id, { id: v.id, product_id: i.id, label: v.label, price_cents: v.price_cents, price_qty_milli: v.price_qty_milli, low_stock_milli: v.low_stock_milli, sort: n, archived_at: null, updated_at: now })
         if (was && (was.price_cents !== v.price_cents || was.price_qty_milli !== v.price_qty_milli))
           note('price_change', 'product_variants', v.id, { price_cents: was.price_cents, price_qty_milli: was.price_qty_milli }, { price_cents: v.price_cents, price_qty_milli: v.price_qty_milli })
         const cost = costs.get(v.id)?.cost_cents ?? null
@@ -81,6 +82,10 @@ export async function saveProducts(db: PosDb, shop: Shop, inputs: ProductInput[]
       db.costs.bulkPut(putC), db.costs.bulkDelete(dropC), db.photos.bulkDelete(dropPhoto), db.audit.bulkAdd(audit as AuditRow[]),
     ])
     if (more.photo) await db.photos.put(more.photo)
+    // Sales were not followed while counting was off, so the old number cannot be trusted.
+    const again = inputs.filter(i => i.track_stock && products.get(i.id)?.track_stock === false).flatMap(i => i.variants.map(v => v.id))
+    if (again.length) await db.stock_levels.where('variant_id').anyOf(again).modify({ counted_at: null })
+    if (more.counts?.length) await countStock(db, shop, more.counts)
   })
 }
 
@@ -92,10 +97,11 @@ export const hideProducts = (db: PosDb, ids: string[], hide: boolean) => {
 export const newCategory = (name: string, sort: number, name_si: string | null = null, name_ta: string | null = null): CategoryRow =>
   ({ id: newId(), name, name_si, name_ta, sort, archived_at: null, updated_at: new Date().toISOString() })
 
-/** A kilo cannot become a piece once it is on a bill: past sales and stock would stop making sense. */
-export async function isOnBills(db: PosDb, variantIds: string[]): Promise<boolean> {
+/** A kilo cannot become a piece once it is on a bill or in stock: those numbers would stop making sense. */
+export async function unitInUse(db: PosDb, variantIds: string[]): Promise<boolean> {
   if (!variantIds.length) return false
   if (await db.sale_items.where('variant_id').anyOf(variantIds).count()) return true
+  if ((await db.stock_levels.bulkGet(variantIds)).some(l => l?.counted_at)) return true
   const carts = [(await db.meta.get('cart'))?.value as Cart | undefined, ...(await db.held.toArray()).map(h => h.cart)]
   return carts.some(c => c?.lines.some(l => variantIds.includes(l.variantId)))
 }

@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useMemo, useRef, useState } from 'react'
 import { isSample } from '../data/samples'
 import type { Catalogue, Product } from '../lib/catalogue'
 import { db } from '../lib/db'
@@ -10,12 +9,13 @@ import { beep, useScanner } from '../lib/scanner'
 import type { Shop } from '../lib/shop'
 import { CameraSheet } from '../sell/CameraSheet'
 import { Icon, ProductArt } from '../ui/art'
+import { SearchBar } from '../ui/SearchBar'
+import { ToastBar, type Toast } from '../ui/Toast'
 import { CsvSheet } from './CsvSheet'
 import { ProductSheet } from './ProductSheet'
 import { ShelvesSheet } from './ShelvesSheet'
 
 type Open = { kind: 'product'; product?: Product; code?: string } | { kind: 'csv' } | { kind: 'shelves' } | { kind: 'camera' }
-interface Toast { text: string; bad?: boolean; undo?: () => void }
 const PAGE = 80
 
 /** The price list. Owner only once accounts exist; the practice shop has one person. */
@@ -28,11 +28,6 @@ export default function ProductsScreen({ shop, cat, newCode, reload, onBack }: {
   const [toast, setToast] = useState<Toast | null>(null)
   const search = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => setToast(null), toast.undo ? 7000 : 4000)
-    return () => clearTimeout(timer)
-  }, [toast])
   const find = (code: string) => {
     const v = cat.barcode(code)
     beep(!!v)
@@ -44,12 +39,6 @@ export default function ProductsScreen({ shop, cat, newCode, reload, onBack }: {
     if (!open || open.kind === 'camera') find(code)
     else if (open.kind !== 'product') beep(false)
   })
-  useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (e.key === 'F2' && !document.querySelector('dialog[open]')) { e.preventDefault(); search.current?.focus(); search.current?.select() } }
-    window.addEventListener('keydown', f)
-    return () => window.removeEventListener('keydown', f)
-  }, [])
-
   const hide = async (ids: string[], on: boolean, text: string) => {
     try {
       await hideProducts(db, ids, on)
@@ -78,16 +67,7 @@ export default function ProductsScreen({ shop, cat, newCode, reload, onBack }: {
         <h1 className="text-title flex-1 min-w-0 truncate">{t('products')}</h1>
         <button className="btn btn-main hidden sm:inline-flex min-h-tap" onClick={() => setOpen({ kind: 'product' })}><Icon name="plus" />{t('addProduct')}</button>
       </header>
-      <div className="flex gap-2 px-3 sm:px-4 pt-3">
-        <div className="flex-1 min-w-0 flex items-center gap-2 pl-3 rounded-control bg-counter focus-within:outline focus-within:outline-[3px] focus-within:outline-accent" style={{ border: '1.5px solid var(--edge)' }}>
-          <Icon name="search" />
-          <input ref={search} type="text" inputMode="search" autoComplete="off" spellCheck={false} value={query} placeholder={t('searchProducts')} aria-label={t('searchProducts')} onChange={e => { setQuery(e.target.value); setLimit(PAGE) }}
-            onKeyDown={e => { if (e.key === 'Enter' && groups[0]?.list[0] && query.trim()) edit(groups[0].list[0]); else if (e.key === 'Escape') setQuery('') }}
-            className="flex-1 min-w-0 min-h-[50px] bg-transparent outline-none placeholder:text-ink-soft placeholder:opacity-100" />
-          {query && <button className="min-h-tap min-w-tap grid place-items-center" aria-label={t('clearSearch')} onClick={() => { setQuery(''); search.current?.focus() }}><Icon name="close" /></button>}
-        </div>
-        <button className="btn px-3" aria-label={t('camera')} title={t('camera')} onClick={() => setOpen({ kind: 'camera' })}><Icon name="camera" /></button>
-      </div>
+      <SearchBar inputRef={search} value={query} label={t('searchProducts')} onChange={q => { setQuery(q); setLimit(PAGE) }} onEnter={() => { if (groups[0]?.list[0] && query.trim()) edit(groups[0].list[0]) }} onCamera={() => setOpen({ kind: 'camera' })} />
       <div className="flex flex-wrap gap-2 px-3 sm:px-4 pt-2 pb-1">
         <button className="btn" onClick={() => setOpen({ kind: 'shelves' })}><Icon name="shelves" />{t('shelves')}</button>
         <button className="btn" onClick={() => setOpen({ kind: 'csv' })}><Icon name="sheet" />{t('csv')}</button>
@@ -129,9 +109,7 @@ export default function ProductsScreen({ shop, cat, newCode, reload, onBack }: {
       {open?.kind === 'shelves' && <ShelvesSheet cat={cat} reload={reload} onClose={() => setOpen(null)} />}
       {open?.kind === 'csv' && <CsvSheet shop={shop} cat={cat} onClose={() => setOpen(null)} onSaved={async n => { await reload(); setOpen(null); setToast({ text: t('csvDone', { n }) }) }} />}
       {open?.kind === 'camera' && <CameraSheet note={null} onCode={find} onClose={() => setOpen(null)} />}
-      {toast && createPortal(
-        <div className={`toast ${toast.bad ? 'toast-bad' : ''}`} role={toast.bad ? 'alert' : 'status'}><span className="flex-1 py-2 pr-2">{toast.text}</span>{toast.undo && <button className="min-h-tap px-3 font-bold underline" onClick={toast.undo}>{t('undo')}</button>}</div>,
-        (open && document.querySelector('dialog[open]')) || document.body)}
+      <ToastBar toast={toast} inSheet={!!open} done={() => setToast(null)} />
     </div>
   )
 }

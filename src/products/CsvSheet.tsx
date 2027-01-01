@@ -6,11 +6,12 @@ import { useLang } from '../lib/i18n'
 import { rs } from '../lib/money'
 import { loadCosts, saveProducts } from '../lib/products'
 import type { Shop } from '../lib/shop'
+import { loadLevels } from '../lib/stock'
 import { Icon } from '../ui/art'
 import { Group } from '../ui/Fields'
 import { Sheet } from '../ui/Sheet'
 
-function download(name: string, text: string) {
+export function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a')
   a.href = url
   a.download = name
@@ -33,7 +34,7 @@ export function CsvSheet({ shop, cat, onClose, onSaved }: { shop: Shop; cat: Cat
     setPlan(null)
     if (file.size > 5_000_000) return setBad('csvBig')
     try {
-      const made = planImport(parseCsv(decodeCsv(await file.arrayBuffer())), cat, await loadCosts(db))
+      const made = planImport(parseCsv(decodeCsv(await file.arrayBuffer())), cat, await loadCosts(db), await loadLevels(db))
       if (made) setPlan(made)
       else setBad('csvBad')
     } catch (e) { console.error(e); setBad('csvBad') }
@@ -41,8 +42,11 @@ export function CsvSheet({ shop, cat, onClose, onSaved }: { shop: Shop; cat: Cat
   const save = async () => {
     if (!plan || busy) return
     setBusy(true)
-    try { await saveProducts(db, shop, plan.inputs, { categories: plan.categories }); await onSaved(plan.inputs.length) } catch (e) { console.error(e); setBad('notSaved'); setBusy(false) }
+    try { await saveProducts(db, shop, plan.inputs, plan); await onSaved(total) } catch (e) { console.error(e); setBad('notSaved'); setBusy(false) }
   }
+  // Products changed, plus those that only get their first count.
+  const own = new Set(plan?.inputs.flatMap(i => i.variants.map(v => v.id)))
+  const total = plan ? plan.inputs.length + plan.counts.filter(c => !own.has(c.variant_id)).length : 0
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Colombo' }).format(new Date())
   const used = plan && plan.categories.filter(c => plan.inputs.some(i => i.category_id === c.id))
 
@@ -62,11 +66,12 @@ export function CsvSheet({ shop, cat, onClose, onSaved }: { shop: Shop; cat: Cat
       ) : (
         <>
           <dl className="tabular-nums">
-            {([['csvNew', plan.added], ['csvChanged', plan.changed], ['csvSame', plan.same], ['csvSkipped', plan.problems.length]] as const).map(([k, n]) => (
+            {([['csvNew', plan.added], ['csvChanged', plan.changed], ['csvSame', plan.same], ['csvCounts', plan.counts.length], ['csvSkipped', plan.problems.length]] as const).map(([k, n]) => (
               <div key={k} className="flex justify-between border-b border-line py-2"><dt className={k === 'csvSkipped' && n ? 'text-danger font-semibold' : ''}>{t(k)}</dt><dd className="font-bold">{n}</dd></div>
             ))}
           </dl>
           {!!used?.length && <p className="mt-3">{t('csvNewShelves', { names: used.map(c => (lang === 'si' && c.name_si) || (lang === 'ta' && c.name_ta) || c.name).join(', ') })}</p>}
+          {plan.stockKept > 0 && <p className="mt-3">{t('csvKept', { n: plan.stockKept })}</p>}
           {plan.problems.length > 0 && (
             <Group title={t('csvSkipped')}>
               <p className="text-small text-ink-soft mb-2">{t('csvSkippedHint')}</p>
@@ -81,7 +86,7 @@ export function CsvSheet({ shop, cat, onClose, onSaved }: { shop: Shop; cat: Cat
             </Group>
           )}
           <div className="sheet-act grid gap-2">
-            <button className="btn btn-main w-full" disabled={busy || !plan.inputs.length} onClick={() => void save()}>{plan.inputs.length ? t('csvSave', { n: plan.inputs.length }) : t('csvNothing')}</button>
+            <button className="btn btn-main w-full" disabled={busy || !total} onClick={() => void save()}>{total ? t('csvSave', { n: total }) : t('csvNothing')}</button>
             <button className="btn w-full" disabled={busy} onClick={() => pick.current?.click()}>{t('csvPick')}</button>
           </div>
         </>

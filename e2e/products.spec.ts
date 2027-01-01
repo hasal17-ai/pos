@@ -89,7 +89,7 @@ test('a new price applies to new items, keeps the open bill, and is remembered',
   await page.getByRole('button', { name: 'Menu' }).click()
   await button(page, 'Products').click()
   await entry(page, 'Egg').click()
-  await expect(dialog(page)).toContainText('already on a bill') // so the unit is fixed
+  await expect(dialog(page)).toContainText('already has sales or stock') // so the unit is fixed
   await dialog(page).getByLabel('Price', { exact: true }).fill('45')
   await button(page, 'Save').click()
   await expect(page.getByText('Egg saved')).toBeVisible()
