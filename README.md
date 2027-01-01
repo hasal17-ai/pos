@@ -6,7 +6,7 @@ A point of sale web app for small shops in Sri Lanka. It installs from the brows
 
 ## Run it
 
-Needs Node 22.
+Needs Node 22.12 or newer, or Node 24.
 
 | Command | What it does |
 | --- | --- |
@@ -17,6 +17,14 @@ Needs Node 22.
 | `npm run test:e2e` | Real browser tests against `dist/`, so build first |
 | `npm run test:db` | Schema and role tests on a throwaway local Postgres |
 | `npm run test:contrast` | Checks the colours against WCAG AA |
+
+## Deploy to Vercel
+
+1. In Vercel, choose **Add New**, then **Project**, and import this repository.
+2. Change nothing: `vercel.json` has the settings. No environment variables are needed yet.
+3. Press **Deploy**. Vercel then builds every push. The production site comes from the `main` branch.
+
+Open the HTTPS address in Chrome and choose **Install app**. Each device keeps its own bills until syncing is built.
 
 ## Receipts
 
