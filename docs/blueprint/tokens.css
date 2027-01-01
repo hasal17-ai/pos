@@ -1,0 +1,71 @@
+/* Corner shop POS: design tokens. Moves to src/styles/ once approved. */
+:root {
+  /* Type. Gemunu Libre was drawn in Sri Lanka and covers Latin + Sinhala.
+     It has no tabular figures, so totals sit in fixed 0.57em digit cells (.num-display). */
+  --font-display: "Gemunu Libre", "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif;
+  --font-ui: "Hanken Grotesk", "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif;
+  --text-total: 3.5rem;    /* the bill total, never below 2.5rem on a phone */
+  --text-title: 2rem;
+  --text-price: 1.25rem;
+  --text-body: 1.0625rem;
+  --text-small: 0.9375rem; /* smallest size allowed */
+  --leading-latin: 1.4;
+  --leading-indic: 1.65;   /* Sinhala and Tamil need room above and below */
+
+  /* Space: 4px steps */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+
+  /* Touch */
+  --tap-min: 48px;  --tap-key: 64px;  --tap-pay: 72px;
+
+  /* Shape: paper is square, things you press are slightly rounded */
+  --r-paper: 0;  --r-control: 8px;  --r-sheet: 16px;
+
+  /* Motion: only to explain what changed */
+  --t-press: 150ms;  --t-line: 200ms;  --t-tear: 250ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+}
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --wall: #f5efe3;        /* page ground */
+  --counter: #fffbf3;     /* sheets, fields, panels */
+  --shelf: #d9c7a5;       /* shelf boards, decorative only */
+  --line: #d8cdb9;        /* dividers */
+  --edge: #85795f;        /* control borders */
+  --ink: #1f1a14;
+  --ink-soft: #5d5345;
+  --accent: #0b5d3b;      --on-accent: #ffffff;
+  --danger: #ab2317;      --on-danger: #ffffff;   /* void, refund, errors */
+  --warn: #f4bd3a;        --on-warn: #1f1a14;     /* low stock, offline */
+  --receipt: #ffffff;     --receipt-ink: #1f1a14; --receipt-soft: #5d5345; --receipt-accent: #0b5d3b;
+  --shadow-paper: 0 1px 2px rgb(60 40 10 / .18), 0 12px 28px rgb(60 40 10 / .14);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --wall: #17130e;
+  --counter: #241e17;
+  --shelf: #5a4729;
+  --line: #3b3226;
+  --edge: #8f8167;
+  --ink: #f6eee0;
+  --ink-soft: #c0b39c;
+  --accent: #52c58f;      --on-accent: #0c1f15;
+  --danger: #ff8f7f;      --on-danger: #2a0905;
+  --warn: #f4bd3a;        --on-warn: #1f1a14;
+  --receipt: #dfd3bb;     --receipt-ink: #1f1a14; --receipt-soft: #4f4638; --receipt-accent: #0b5d3b;
+  --shadow-paper: 0 1px 2px rgb(0 0 0 / .5), 0 12px 28px rgb(0 0 0 / .45);
+}
+
+/* The alternative accent from the brief */
+[data-accent="chilli"] { --accent: #b3241a; --on-accent: #ffffff; --receipt-accent: #a81f15; }
+[data-theme="dark"][data-accent="chilli"] { --accent: #ff8a76; --on-accent: #2a0905; }
+
+.num { font-variant-numeric: tabular-nums; }
+.num-display { font-family: var(--font-display); font-weight: 700; white-space: nowrap; }
+.num-display i { font-style: normal; display: inline-block; width: .57em; text-align: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-press: 0ms; --t-line: 0ms; --t-tear: 0ms; }
+}
