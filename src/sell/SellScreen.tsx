@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { addLine, addPiece, computeBill, emptyCart, maxBillDiscount, maxLineDiscount, removeLine, setLine, type Bill, type Cart } from '../lib/cart'
 import type { Catalogue, Product, Variant } from '../lib/catalogue'
@@ -7,27 +7,31 @@ import { db, newId, type HeldBill } from '../lib/db'
 import { useLang } from '../lib/i18n'
 import { amount, rs } from '../lib/money'
 import type { Taken } from '../lib/payment'
+import { kickDrawer, printRows, PrintError, type PrinterSettings } from '../lib/printer'
+import { loadSale, receiptLang, receiptRows } from '../lib/receipt'
 import { billNo, completeSale } from '../lib/sales'
 import { beep, useScanner } from '../lib/scanner'
 import type { Shop } from '../lib/shop'
 import { Icon } from '../ui/art'
 import { BigMoney } from '../ui/Money'
 import { Sheet } from '../ui/Sheet'
+import { BillsSheet } from './BillsSheet'
 import { CameraSheet } from './CameraSheet'
 import { DiscountSheet } from './DiscountSheet'
 import { HeldSheet } from './HeldSheet'
 import { PaySheet } from './PaySheet'
 import { QtySheet } from './QtySheet'
-import { Receipt, type LastSale } from './Receipt'
+import { LastActions, Receipt, type LastSale } from './Receipt'
+import { ReceiptSheet } from './ReceiptSheet'
 import { ShelfRow } from './Shelves'
 
 type Open =
   | { kind: 'weigh'; variant: Variant } | { kind: 'variants'; product: Product } | { kind: 'line'; id: string }
-  | { kind: 'lineDiscount'; id: string } | { kind: 'billDiscount' } | { kind: 'pay' } | { kind: 'held' } | { kind: 'camera' } | { kind: 'bill' }
+  | { kind: 'lineDiscount'; id: string } | { kind: 'billDiscount' } | { kind: 'pay' } | { kind: 'held' } | { kind: 'camera' } | { kind: 'bill' } | { kind: 'bills' } | { kind: 'receipt'; saleId: string; typeNumber?: boolean }
 interface Toast { id: number; text: string; bad?: boolean; action?: { label: string; run: () => void } }
 
-export function SellScreen({ shop, cat, startCart, online, openDisplay, update }: {
-  shop: Shop; cat: Catalogue; startCart: Cart; online: boolean; openDisplay: () => void; update: (() => void) | null
+export function SellScreen({ shop, cat, startCart, online, printer, openPrinter, openDisplay, update }: {
+  shop: Shop; cat: Catalogue; startCart: Cart; online: boolean; printer: PrinterSettings; openPrinter: () => void; openDisplay: () => void; update: (() => void) | null
 }) {
   const { t, lang } = useLang()
   const [cart, setCart] = useState(startCart)
@@ -137,13 +141,36 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
     await db.held.delete(h.id)
     say(t('discarded'), { action: { label: t('undo'), run: () => void db.held.put(h) } })
   }
+  // ── Receipt ──
+  const [printing, setPrinting] = useState(false)
+  /** The bill is already saved, so a printer problem is only ever a message. */
+  const print = async (saleId: string, kick = false) => {
+    setPrinting(true)
+    try {
+      const data = await loadSale(db, saleId)
+      await printRows(receiptRows(data, shop, cat, receiptLang(shop, lang)), printer, kick)
+      if (printer.via !== 'dialog') say(t('printed'))
+    } catch (e) { printProblem(e, () => void print(saleId, kick)) }
+    setPrinting(false)
+  }
+  const printProblem = (e: unknown, again: () => void) => {
+    console.error(e)
+    const why = e instanceof PrintError ? e.reason : 'failed'
+    if (why === 'choose') say(t('printChoose'), { bad: true, action: { label: t('chooseBtn'), run: openPrinter } })
+    else if (why === 'blocked') say(t('printBlocked'), { bad: true })
+    else say(t('printFailed'), { bad: true, action: { label: t('retry'), run: again } })
+  }
   const save = async (saleId: string, r: Taken) => {
     const sale = await completeSale(db, shop, cat, { saleId, bill, payments: r.payments, rounding: r.rounding })
     setTorn({ bill, no: sale.bill_no })
     showCart(emptyCart)
-    setLast({ no: sale.bill_no, change: r.change, cash: r.payments.some(p => p.method === 'cash') })
+    const cash = r.payments.some(p => p.method === 'cash')
+    setLast({ id: sale.id, no: sale.bill_no, change: r.change, cash })
     setOpen(null)
     setToast(null)
+    const direct = printer.via !== 'dialog'
+    if (printer.auto) void print(sale.id, cash)
+    else if (direct && printer.drawer && cash) kickDrawer(printer).catch(e => printProblem(e, () => void kickDrawer(printer).catch(console.error)))
   }
   useEffect(() => {
     if (!torn) return
@@ -156,12 +183,15 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
     editLine: (id: string) => setOpen({ kind: 'line', id }), lessOf, hold, clear,
     discount: () => { if (cartRef.current.lines.length) setOpen({ kind: 'billDiscount' }) },
     pay: () => { if (cartRef.current.lines.length) setOpen({ kind: 'pay' }) },
+    print: () => { if (last && !printing) void print(last.id) },
+    send: () => { if (last) setOpen({ kind: 'receipt', saleId: last.id, typeNumber: true }) },
   }
 
   // ── Keyboard ──
-  useEffect(() => {
+  // A layout effect, so a key pressed the instant a sale is saved already acts on that sale.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const keys: Record<string, () => void> = { F2: () => { searchRef.current?.focus(); searchRef.current?.select() }, F4: hold, F6: actions.discount, F9: actions.pay }
+      const keys: Record<string, () => void> = { F2: () => { searchRef.current?.focus(); searchRef.current?.select() }, F4: hold, F6: actions.discount, F7: actions.print, F9: actions.pay }
       const run = keys[e.key]
       if (!run) return
       e.preventDefault() // also stops the browser's own F-key actions
@@ -191,7 +221,7 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
 
   const line = open && 'id' in open ? bill.lines.find(l => l.id === open.id) : undefined
   const lineVariant = line && cat.variant(line.variantId)
-  const receipt = <Receipt shopName={t('practice')} billNo={no} bill={bill} cat={cat} last={last} actions={actions} />
+  const receipt = <Receipt shopName={shop.name || t('practice')} billNo={no} bill={bill} cat={cat} last={last} actions={actions} />
 
   return (
     <div className="till">
@@ -214,7 +244,8 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
             {online ? (saved === 0 ? t('savedNone') : saved === 1 ? t('savedOne') : t('savedHere', { n: saved })) : t('offline')}
           </p>
           {update && !has && <button className="btn" onClick={update}>{t('update')}</button>}
-          <button className="btn" onClick={() => setOpen({ kind: 'held' })}><Icon name="hold" size={18} />{held.length ? t('heldCount', { n: held.length }) : t('held')}</button>
+          <button className="btn px-3" onClick={() => setOpen({ kind: 'bills' })} aria-label={t('recent')} title={t('recent')}><Icon name="receipt" /><span className="hidden min-[900px]:inline">{t('recent')}</span></button>
+          <button className="btn" onClick={() => setOpen({ kind: 'held' })} aria-label={held.length ? t('heldCount', { n: held.length }) : t('held')}><Icon name="hold" size={18} />{held.length ? t('heldCount', { n: held.length }) : <span className="hidden min-[480px]:inline">{t('held')}</span>}</button>
         </div>
 
         {!query && (
@@ -243,10 +274,13 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
 
       <div className="till-bar">
         {last && !has ? (
-          <div className="flex items-center justify-between gap-3 min-h-pay" role="status">
+          <>
+          <div className="flex items-center justify-between gap-3" role="status">
             <span><span className="block font-semibold">{last.cash ? t('change') : t('paidExact')}</span><span className="block text-small text-receipt-soft">{t('saved', { no: last.no })}</span></span>
             {last.cash && <BigMoney cents={last.change} className="text-[min(2.5rem,9vw)] leading-none" />}
           </div>
+          <LastActions actions={actions} />
+          </>
         ) : (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 items-center">
             <button className="text-left min-h-pay min-w-0" disabled={!has} onClick={() => setOpen({ kind: 'bill' })} title={t('seeBill')}>
@@ -258,7 +292,7 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
         )}
       </div>
 
-      {torn && <div className="torn" aria-hidden="true"><Receipt shopName={t('practice')} billNo={torn.no} bill={torn.bill} cat={cat} /></div>}
+      {torn && <div className="torn" aria-hidden="true"><Receipt shopName={shop.name || t('practice')} billNo={torn.no} bill={torn.bill} cat={cat} /></div>}
 
       {open?.kind === 'bill' && <Sheet title={t('bill')} onClose={() => setOpen(null)}>{receipt}</Sheet>}
       {open?.kind === 'weigh' && <QtySheet key={open.variant.id} name={cat.fullName(open.variant, lang)} unit={open.variant.unit} price={open.variant} onClose={() => setOpen(null)}
@@ -286,6 +320,8 @@ export function SellScreen({ shop, cat, startCart, online, openDisplay, update }
       )}
       {open?.kind === 'pay' && has && <PaySheet total={bill.total} cashStep={shop.cashRoundingCents} onSave={save} onClose={() => setOpen(null)} />}
       {open?.kind === 'held' && <HeldSheet held={held} cat={cat} limitBp={shop.maxDiscountBp} busy={has} onResume={h => void swap(h)} onDiscard={h => void discard(h)} onClose={() => setOpen(null)} />}
+      {open?.kind === 'bills' && <BillsSheet onClose={() => setOpen(null)} onOpen={saleId => setOpen({ kind: 'receipt', saleId })} />}
+      {open?.kind === 'receipt' && <ReceiptSheet saleId={open.saleId} typeNumber={open.typeNumber} shop={shop} cat={cat} paper={printer.paper} online={online} printing={printing} onPrint={() => void print(open.saleId)} onPrinter={openPrinter} onClose={() => setOpen(null)} />}
       {open?.kind === 'camera' && <CameraSheet onCode={scan} note={camNote} onClose={() => setOpen(null)} />}
 
       {/* An open dialog sits above the whole page, so the message has to live inside it. */}

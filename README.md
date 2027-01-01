@@ -2,7 +2,7 @@
 
 A point of sale web app for small shops in Sri Lanka. It installs from the browser, works offline, and speaks English, Sinhala and Tamil.
 
-**Status:** the Sell screen works, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing, printing and the other screens come next, one at a time.
+**Status:** selling and receipts work, with 20 sample products in a practice shop. Bills are saved on the device only. Accounts, syncing and the other screens come next, one at a time. Printing has been tested against simulated printers, not yet a real one.
 
 ## Run it
 
@@ -18,11 +18,24 @@ Needs Node 22.
 | `npm run test:db` | Schema and role tests on a throwaway local Postgres |
 | `npm run test:contrast` | Checks the colours against WCAG AA |
 
+## Receipts
+
+A receipt is drawn once as a picture, so Sinhala and Tamil print correctly on printers that have no such letters. Set it up under the globe button, then Receipt and printer.
+
+| Way to print | Use it for |
+| --- | --- |
+| Print window | Any printer installed on the device. The choice for Windows. To skip the window, start Chrome with `--kiosk-printing` |
+| USB | Chrome on Android, straight to the printer. Windows keeps USB printers for its own driver |
+| Bluetooth | Chrome on Android, where the browser offers it. Pair the printer in the device's settings first |
+
+Opening a cash drawer needs USB or Bluetooth, and the drawer plugged into the printer. WhatsApp opens with the bill written, and a person presses send.
+
 ## Where things are
 
 - `src/lib/money.ts`, `cart.ts`, `payment.ts`: all bill maths, in whole cents and thousandths
 - `src/lib/sales.ts`: saves a finished bill in one all-or-nothing step
-- `src/sell/`: the Sell screen
+- `src/lib/receipt.ts`: what a receipt says. `drawReceipt.ts` draws it, `escpos.ts` and `printer.ts` send it
+- `src/sell/`: the Sell screen, receipt and printer screens
 - `src/lib/i18n.ts`: every word on screen, in three languages
 - `src/styles/tokens.css`: colours, type, spacing and motion
 - `supabase/migrations/`: the database

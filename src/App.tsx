@@ -6,20 +6,22 @@ import { loadCatalogue, type Catalogue } from './lib/catalogue'
 import { db } from './lib/db'
 import { LangContext, translator, useLang, type Lang } from './lib/i18n'
 import { applyTheme, readPref, writePref, type Theme } from './lib/prefs'
-import { loadShop, type Shop } from './lib/shop'
+import { loadPrinter, savePrinter, type PrinterSettings } from './lib/printer'
+import { loadShop, saveShop, type Shop } from './lib/shop'
+import { PrinterSheet } from './sell/PrinterSheet'
 import { SellScreen } from './sell/SellScreen'
 import { Segments } from './ui/Keypad'
 import { Sheet } from './ui/Sheet'
 
-interface Ready { shop: Shop; cat: Catalogue; cart: Cart }
+interface Ready { shop: Shop; cat: Catalogue; cart: Cart; printer: PrinterSettings }
 
 async function start(): Promise<Ready> {
   await seedSamples(db)
-  const [shop, cat, saved] = await Promise.all([loadShop(db), loadCatalogue(db), db.meta.get('cart')])
+  const [shop, cat, printer, saved] = await Promise.all([loadShop(db), loadCatalogue(db), loadPrinter(db), db.meta.get('cart')])
   // Ask the browser not to clear our storage when the device runs low on space.
   void navigator.storage?.persist?.().catch(() => false)
   const cart = (saved?.value as Cart | undefined) ?? emptyCart
-  return { shop, cat, cart: { ...cart, lines: cart.lines.filter(l => cat.has(l.variantId)) } }
+  return { shop, cat, printer, cart: { ...cart, lines: cart.lines.filter(l => cat.has(l.variantId)) } }
 }
 
 function useOnline() {
@@ -51,23 +53,31 @@ function Shell({ theme, setTheme, setLang }: { theme: Theme; setTheme: (t: Theme
   const [ready, setReady] = useState<Ready | null>(null)
   const [broken, setBroken] = useState(false)
   const [display, setDisplay] = useState(false)
+  const [printing, setPrinting] = useState(false)
   const online = useOnline()
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW()
   useEffect(() => { start().then(setReady, e => { console.error(e); setBroken(true) }) }, [])
 
   if (broken) return <Stop title={t('dbTitle')} hint={t('dbHint')} />
   if (!ready) return <Loading />
+  const change = (patch: Partial<Ready>) => {
+    setReady(r => r && { ...r, ...patch })
+    if (patch.shop) saveShop(db, patch.shop).catch(console.error)
+    if (patch.printer) savePrinter(db, patch.printer).catch(console.error)
+  }
   return (
     <>
-      <SellScreen {...ready} startCart={ready.cart} online={online} openDisplay={() => setDisplay(true)} update={needRefresh ? () => void updateServiceWorker(true) : null} />
+      <SellScreen shop={ready.shop} cat={ready.cat} printer={ready.printer} startCart={ready.cart} online={online} openPrinter={() => setPrinting(true)} openDisplay={() => setDisplay(true)} update={needRefresh ? () => void updateServiceWorker(true) : null} />
       {display && (
         <Sheet title={t('display')} onClose={() => setDisplay(false)}>
           <h3 className="text-price mb-2">{t('language')}</h3>
           <Segments value={lang} label={t('language')} onChange={setLang} options={[{ value: 'en', label: 'English', lang: 'en' }, { value: 'si', label: 'සිංහල', lang: 'si' }, { value: 'ta', label: 'தமிழ்', lang: 'ta' }]} />
           <h3 className="text-price mt-5 mb-2">{t('theme')}</h3>
           <Segments value={theme} label={t('theme')} onChange={setTheme} options={[{ value: 'auto', label: t('auto') }, { value: 'light', label: t('light') }, { value: 'dark', label: t('dark') }]} />
+          <button className="btn w-full mt-5" onClick={() => { setDisplay(false); setPrinting(true) }}>{t('printerTitle')}</button>
         </Sheet>
       )}
+      {printing && <PrinterSheet shop={ready.shop} printer={ready.printer} cat={ready.cat} onClose={() => setPrinting(false)} onShop={d => change({ shop: { ...ready.shop, ...d } })} onPrinter={p => change({ printer: { ...ready.printer, ...p } })} />}
     </>
   )
 }

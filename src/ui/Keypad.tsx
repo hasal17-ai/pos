@@ -52,10 +52,10 @@ export function Keypad({ press, places }: { press: (k: string) => void; places: 
 
 export function Segments<V extends string>({ value, options, onChange, label }: { value: V; options: { value: V; label: string; lang?: string }[]; onChange: (v: V) => void; label: string }) {
   return (
-    <div role="group" aria-label={label} className="flex rounded-control border border-edge overflow-hidden">
+    <div role="group" aria-label={label} className={`rounded-control border border-edge overflow-hidden ${options.length > 3 ? 'grid grid-cols-2 gap-px bg-edge' : 'flex'}`}>
       {options.map(o => (
         <button key={o.value} type="button" lang={o.lang} aria-pressed={o.value === value} onMouseDown={e => e.preventDefault()} onClick={() => onChange(o.value)}
-          className={`flex-1 min-h-tap px-3 font-semibold border-l first:border-l-0 border-edge ${o.value === value ? 'bg-ink text-wall' : 'bg-counter text-ink'}`}>{o.label}</button>
+          className={`flex-1 min-h-tap px-3 font-semibold ${options.length > 3 ? '' : 'border-l first:border-l-0 border-edge'} ${o.value === value ? 'bg-ink text-wall' : 'bg-counter text-ink'}`}>{o.label}</button>
       ))}
     </div>
   )

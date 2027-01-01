@@ -87,6 +87,7 @@ const paths = {
   search: 'M14.5 14.5 20 20M16 9.5a6.5 6.5 0 1 1-13 0a6.5 6.5 0 0 1 13 0z',
   close: 'M5 5l12 12M17 5L5 17', minus: 'M4 11h14', camera: 'M2 7V3h4M16 3h4v4M20 15v4h-4M6 19H2v-4M6 7v8M9 7v8M12.5 7v8M16 7v8',
   back: 'M8 4h12v14H8l-6-7zM11 8.5l5 5M16 8.5l-5 5', trash: 'M3 6h16M8 6V3h6v3M5 6l1 14h10l1-14', hold: 'M7 4v14M15 4v14',
+  print: 'M6 8V3h10v5M6 16H3V8h16v8h-3M6 13h10v6H6z', chat: 'M3 4h16v11H10l-4 4v-4H3z', receipt: 'M5 2v18l2-1.5L9 20l2-1.5 2 1.5 2-1.5 2 1.5V2zM8 7h6M8 11h6',
   tag: 'M3 3h8l8 8-8 8-8-8zM7.5 7.5h.01', globe: 'M11 2a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM2 11h18M11 2q-5 9 0 18M11 2q5 9 0 18', up: 'M4 14l7-7 7 7', check: 'M4 12l5 5L18 6',
 }
 export function Icon({ name, size = 22 }: { name: keyof typeof paths; size?: number }) {

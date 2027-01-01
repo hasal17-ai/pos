@@ -6,9 +6,21 @@ import { amount, perText, qtyText } from '../lib/money'
 import { Icon } from '../ui/art'
 import { BigMoney } from '../ui/Money'
 
-export interface LastSale { no: string; change: number; cash: boolean }
+export interface LastSale { id: string; no: string; change: number; cash: boolean }
 export interface ReceiptActions {
   editLine: (id: string) => void; lessOf: (id: string) => void; hold: () => void; discount: () => void; clear: () => void; pay: () => void
+  print: () => void; send: () => void
+}
+
+/** Shown with the change, until the next item starts a new bill. */
+export function LastActions({ actions }: { actions: ReceiptActions }) {
+  const { t } = useLang()
+  return (
+    <div className="grid grid-cols-2 gap-2 mt-3">
+      <button className="bill-btn bill-btn-line" onClick={actions.print}><Icon name="print" />{t('print')} <kbd className="kbd">F7</kbd></button>
+      <button className="bill-btn bill-btn-line" onClick={actions.send}><Icon name="chat" />WhatsApp</button>
+    </div>
+  )
 }
 
 /** The cart is the receipt. `actions` is missing on the copy that tears off. */
@@ -59,6 +71,7 @@ export function Receipt({ shopName, billNo, bill, cat, last, actions }: {
           <span className="block text-receipt-soft">{last.cash ? t('change') : t('paidExact')}</span>
           {last.cash && <BigMoney cents={last.change} className="text-[2.9rem] leading-tight" />}
           <span className="block text-small text-receipt-soft mt-1">{t('saved', { no: last.no })}</span>
+          {actions && <LastActions actions={actions} />}
         </div>
       ) : <p className="text-center text-receipt-soft py-8 px-3">{t('emptyBill')}</p>}
 

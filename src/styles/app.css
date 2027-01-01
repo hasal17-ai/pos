@@ -69,6 +69,7 @@
   @media (max-width: 1099px) { .bill .kbd { display: none; } }
   @media (max-width: 420px) { .wide-only { display: none; } }
   .bill-btn { @apply min-h-tap min-w-tap inline-flex items-center justify-center gap-2 rounded-control font-semibold; color: var(--receipt-ink); }
+  .bill-btn-line { border: 1.5px solid var(--receipt-soft); padding: 0 8px; min-height: 56px; }
   .bill-btn:active { background: rgb(31 26 20 / .08); }
   .bill :focus-visible, .till-bar :focus-visible { outline-color: var(--receipt-accent); }
   .pay { @apply w-full min-h-pay rounded-control inline-flex items-center justify-center gap-3 font-display font-bold; background: var(--receipt-accent); color: #fff; font-size: 28px; line-height: 1.2; transition: transform var(--t-press) var(--ease-out); }
@@ -106,6 +107,14 @@
   @media (min-width: 720px) { .toast { left: 16px; right: auto; bottom: 20px; } }
   .skeleton { background: var(--line); border-radius: var(--r-control); animation: breathe 1.2s ease-in-out infinite alternate; }
   @keyframes breathe { from { opacity: .45; } }
+}
+
+#print { display: none; }
+@media print {
+  html, body { height: auto !important; background: #fff !important; }
+  body > *:not(#print) { display: none !important; }
+  #print { display: block; }
+  #print img { display: block; margin: 1mm auto 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
